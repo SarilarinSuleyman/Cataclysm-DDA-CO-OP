@@ -25,7 +25,7 @@
    - Many of their documented bugs come from the two simulations diverging.
 3. **Only two players are supported, structurally.** VERIFIED.
    - Every piece of partner state is a single global: one `remote_player_npc_id` and one `remote_player_connected` (`mp_gamestate.cpp:664-665`), plus about 479 file-scope `static` declarations.
-   - Going to 8 players is a rewrite of the state model, not a constant change.
+   - Going to 4 players (the project target; see reconciliation §I) is a rewrite of the state model, not a constant change.
 4. **Remote players are host-side NPC "proxies".** VERIFIED. This confirms that representing remote players as `Character`/`npc` works. It also shows how many special cases that needs: messages, monster attitude, NPC pushing, melee visibility, lighting and helper logic.
 5. **The co-op experience is the most valuable reuse.** Directly reusing the code is limited by its tangle of 2-player and lockstep assumptions. The best reuse is:
    - a catalogue of the failure modes they found, which becomes our regression checklist
@@ -181,9 +181,9 @@ Licence: both projects are CC-BY-SA 3.0, so adapting code with attribution appea
 
 **Not compatible as a base. Compatible as a reference.**
 
-Changes needed for 8-player real-time:
+Changes needed for 4-player real-time (the target was 8 when this audit was written; updated per reconciliation §I):
 1. Replace lockstep with a wall-clock scheduler (Phase 0 §4.1).
-2. Replace all singular partner globals with per-player session state for N players.
+2. Replace all singular partner globals with per-player session state for up to 4 players.
 3. Remove client-side world simulation. Clients hold a mirror and send intents; the host resolves combat and inventory.
 4. Replace the JSON-over-TCP stream with a channelled transport abstraction (UDP/loopback and EOS).
 5. Make the host a client of a separate simulation, rather than the authoritative loop blocking on the host's UI. They needed `peer_modal_hold`, heartbeats on the io thread, deferred item applies and re-entrant pumping precisely because the host UI and the simulation share one loop.

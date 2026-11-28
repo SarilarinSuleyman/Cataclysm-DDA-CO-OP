@@ -205,7 +205,7 @@ The owner approved this as a **separate, measured experiment**. It is **not part
 - **Compare:**
   - (1) current: monsters and NPCs processed once per game turn
   - (2) experimental: moves accrued and actions executed per tick, spreading the world phase across ticks
-- **Measure** at 1:1, 5 h/day and especially 1 h/day, with 1, 4 and (where applicable) 8 simulated players:
+- **Measure** at 1:1, 5 h/day and especially 1 h/day, with 1, 2 and 4 simulated players (4 is the maximum; reconciliation §I):
   - CPU time
   - tick-budget overruns
   - worst-case spikes

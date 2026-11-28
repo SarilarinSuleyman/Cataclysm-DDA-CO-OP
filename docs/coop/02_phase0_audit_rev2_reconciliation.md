@@ -39,7 +39,7 @@
 | §5 Leash ~60 tiles | | **Corroborated** | The co-op project uses 68 tiles with warnings at 50 and 57, centred on the **host**. Ours should centre on the **group**, so no single player owns the bubble. |
 | §5 Content match | Hash build and mods at join | **Unchanged; strengthened** | The co-op project hit a host crash (CLAIMED) from a mod-only item id. Also enforce match for character *templates* brought into a world. |
 | §6 EOS | Docs findings, UNCONFIRMED items | **Unchanged** | The co-op project has no EOS, NAT or relay work, so it gives no evidence either way. All UNCONFIRMED items stay open and move into P1-7 validation. |
-| §7 8 players | Not claimed until tested | **Unchanged** | The co-op project is capped at 2 and has no load tests, so there is no evidence about 8. |
+| §7 8 players | Not claimed until tested | **SUPERSEDED by §I** | Target is now **4 players total**. Principle unchanged: no player count is claimed until tested. The co-op project is capped at 2 and has no load tests, so there is no evidence about 4 either. |
 | §8 Risks | 1–10 | **AMENDED** | Risk 10 (missing reference) closed. New risks R11–R14 below. |
 | §8 #9 Save | Not transactional | **Unchanged; added detail** | Key player characters by stable player id, not by name (the co-op project uses name). |
 | §9 Order | Phase 1 list | **SUPERSEDED by `03_phase1_plan_rev2.md`** | Reordered after the co-op audit. See that file's rationale section. |
@@ -142,3 +142,17 @@ The owner added a requirement when authorising P1-1. Full text and design are in
 - Input, rendering and network are independent of the world-time scale. Shared fast-forward stays a separate layer.
 - Recorded as an architectural requirement in `04` §4, together with how the scheduler accommodates it: two clock rates, the action-point model kept. Not implemented in P1-1.
 - **Risk R15 is reduced:** the world-time scale no longer multiplies action-paced CPU load (AI, combat). The cost of advancing world-paced systems faster remains and must be measured.
+
+## I. Player-count target changed to 4 (owner, 2026-11-28)
+
+- **Maximum supported players: 4 in total, including the host.** This replaces the original 8-player target.
+- **Performance testing targets 1, 2 and 4 players.** No 8-player configuration is planned or benchmarked.
+- **Effect on the baseline audit** (`00`, kept unchanged as the historical record):
+  - Its 8-player statements are superseded: the title, §0 "host CPU cost … with 8 characters", §7 "Supporting 8 players", risk 5 "Host performance at 8 players", and §9 step 6 "Profile with 8 characters".
+  - Read them as "4 players total".
+- **Effect on later documents:** `01`, `03`, `04` and the P1-1 report are updated to 4 players and to the 1/2/4 test matrix.
+- **Effect on risks:**
+  - R5 (host performance) and R15 (CPU budget at 1 h/day) shrink with half the players.
+  - They still need measuring. P1-1 measured about 3 ms per game turn for one walking player in single-player; for 4 players this must be measured in P1-2, not extrapolated.
+- **Effect on EOS (P1-7):** the lobby test uses 4 members.
+- **Effect on multiple areas (P1-8):** with at most 4 players there are at most 4 independent player areas, so the area tests use 1, 2 and 4 areas.

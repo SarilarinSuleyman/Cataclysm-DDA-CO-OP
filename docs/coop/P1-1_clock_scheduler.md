@@ -181,7 +181,7 @@ The P1-0 and P1-1 code for the three changed game files was compiled with identi
   - **T = 5–10 is a reasonable range.** T = 1 is smoothest by this metric, but it limits the player to acting at turn boundaries.
 - **Player cost.** A walking player adds about 3 ms of compute per game turn on the empty field (walk p50 about 4.1 ms against idle 0.86 ms at S = 24). Each step involves movement, map and visibility updates.
   - This is the first per-player cost figure. At S = 24 it is about 72 ms per real second per walking player, before any multiplayer overhead.
-  - P1-2 must measure it at 4 and 8 players. It matters as much as monster and NPC AI.
+  - P1-2 must measure it at 2 and 4 players (4 = maximum, reconciliation §I). It matters as much as monster and NPC AI.
 - **Clock-mode overhead with an idle player:** empty_field 0.86 ms per turn (clock, S = 24, T = 10) against 0.24 ms (unpaced vanilla). That is about 0.6 ms per turn for 10 ticks of bookkeeping and wait/wake cycles. Small in absolute terms, but at S = 24 it amounts to about 15 ms per real second.
 
 ## 5. Not verified
@@ -198,6 +198,6 @@ The P1-0 and P1-1 code for the three changed game files was compiled with identi
    - In single-player clock mode these pause the world, as menus do. In multiplayer they must not.
 2. **Per-tick world entities** (monsters and NPCs accruing moves per tick) are designed for but not implemented. This is the structural fix for tick lateness at high S (§4.2), but it changes AI interleaving in `monmove()`. **It needs a separate, measured step, and the owner's approval of the behaviour change.**
 3. **Owner question Q7 (from `04` §1.3), still open:** at 1–5 h/day, creature actions run 4.8–24× faster in real time (about 24 player actions per second at speed 100 and 1 h/day). Confirm this is intended.
-4. **CPU budget at 1 h/day.** Single-player already overruns occasionally (§4.2). Combined with about 3 ms per turn per walking player, **8 players at S = 24 is a significant risk** for P1-2 to quantify.
+4. **CPU budget at 1 h/day.** Single-player already overruns occasionally (§4.2). Combined with about 3 ms per turn per walking player, **4 players at S = 24 is a risk** for P1-2 to quantify.
 5. Upstream's `TURN_DURATION` option is ignored in clock mode. It remains available when the scheduler is off.
 6. The upstream "monster can't move to its location" consistency errors (P1-0 F3) appeared once, in the first T = 1 run (town fixture), and did not reproduce in the rerun. Still not root-caused, and not attributable to the scheduler: they also occur with the scheduler off.

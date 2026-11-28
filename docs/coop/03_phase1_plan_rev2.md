@@ -7,6 +7,8 @@
   - `02_phase0_audit_rev2_reconciliation.md`
 - **Purpose of Phase 1:** answer feasibility questions with measurements, using throwaway or quarantined prototypes. It does **not** produce shippable multiplayer.
 
+> **Player-count target (owner, 2026-11-28): maximum 4 players total, including the host. Performance tests use 1, 2 and 4 players. No 8-player configuration is planned or benchmarked.** See reconciliation §I.
+
 ## 0a. Approved execution rules (2026-11-28)
 
 1. The planning documents are committed to `docs/coop/` on the development branch. The baseline audit is kept byte-identical.
@@ -50,7 +52,7 @@
 |---|---|---|
 | — | **P1-0 measurement harness** (new) | Every later decision compares numbers. The co-op project's diagnosis was log-driven and slow, so we build measurement first. |
 | 1. Clock-driven `do_turn`, single-player | **P1-1** (kept first) | Still the core unknown. The co-op project gives no evidence; it is lockstep. |
-| 6. Profile with 8 characters | **Moved up to P1-2**, run without networking | The co-op project has no data beyond 2 players. If 8 characters cannot fit the tick budget, the networking work is moot, so learn it early and cheaply. |
+| 6. Profile with 8 characters (target now 4; see reconciliation §I) | **Moved up to P1-2**, run without networking | The co-op project has no data beyond 2 players. If 4 characters cannot fit the tick budget, the networking work is moot, so learn it early and cheaply. |
 | — | **P1-3 decide/execute UI split** (new) | The co-op project's crashes came from network changes landing while a menu was open (`mp_ui_item_ref_guard`). Validate our alternative on three real menus before committing to it. |
 | 2. Headless host + loopback; 4. UDP + 2 clients | **Merged into P1-4** | One transport abstraction with loopback and UDP backends, a headless simulation process and bot clients. The co-op project's single-TCP-stream JSON is not reused. |
 | 3. Second `Character` driven by network intents | **Becomes P1-5** (replication mirror plus state hashes) | Driving a `Character` from intents is already covered in P1-2 (scripted) and P1-4 (networked). The open risk is **host-only simulation with client mirrors**, which avoids the co-op project's divergence bugs. |
@@ -130,9 +132,9 @@
 - **P1-1a: per-tick monster and NPC processing experiment.** Approved by the owner on 2026-11-28 as a separate measured experiment; see `04` §5.
 - **World time vs action pace (decision Q7).** A recorded architectural requirement; see `04` §4. It needs its own scheduled, measured step, to be planned with the owner before implementation.
 
-## P1-2: N characters in one process, scripted (1 / 4 / 8)
+## P1-2: N characters in one process, scripted (1 / 2 / 4)
 
-- **Goal:** measure host simulation cost with 1, 4 and 8 player-equivalent `Character`s in one shared bubble, without networking.
+- **Goal:** measure host simulation cost with 1, 2 and 4 player-equivalent `Character`s in one shared bubble, without networking. **Maximum supported: 4 players total, including the host** (reconciliation §I).
 - **Implementation goals:**
   - Spawn N−1 extra characters as player-class actors driven by scripted intents: wander, fight, craft, read and sleep mixes.
   - Representation spike, comparing:
@@ -147,13 +149,13 @@
   - `src/monmove.cpp`, `src/npcmove.cpp`, `src/monster.cpp` (attitude)
   - `src/game.cpp` (`update_map` centre), `src/lightmap.cpp`, `src/messages.cpp`
 - **Tests:**
-  - Each scripted mix runs 30 game-minutes on each fixture at N = 1, 4, 8, with fixed seeds.
+  - Each scripted mix runs 30 game-minutes on each fixture at N = 1, 2, 4, with fixed seeds.
   - Correctness checks:
     - monsters target the nearest or most attractive player, not only player 0
     - each player's needs and effects advance
     - no crashes or debug messages
-- **Performance (the main deliverable):** tick time p50/p95/p99, per-phase breakdown, RSS, and the per-player marginal cost, at N = 1, 4 and 8.
-- **Success criteria (proposed):** 8 players on the populated city fixture at 10 ticks/s with p99 under 100 ms.
+- **Performance (the main deliverable):** tick time p50/p95/p99, per-phase breakdown, RSS, and the per-player marginal cost, at N = 1, 2 and 4.
+- **Success criteria (proposed):** 4 players on the populated city fixture at 10 ticks/s with p99 under 100 ms.
   - If missed, the report names the top 3 costs and a mitigation for each. A miss does not automatically fail Phase 1.
 - **Risks / fallback:**
   - Per-character vision and lighting caches dominate. Fallback: share caches per area and compute per-player visibility lazily.
@@ -199,13 +201,13 @@
 - **Tests:**
   - Loopback unit tests.
   - UDP with injected loss, latency and jitter (`tc netem` on Linux): 0/1/5% loss and 0/50/150 ms RTT.
-  - Bot load at 1, 4 and 8 clients.
+  - Bot load at 1, 2 and 4 clients (4 = host plus 3 remote players).
 - **Performance:**
   - Bandwidth per client, up and down, at steady state and during combat.
   - Intent-to-ack latency.
   - RSS of the simulation process plus one full client (the host's "two copies" cost from baseline §4.4).
 - **Success criteria (proposed):**
-  - 8 bots for 30 minutes with no disconnects at 1% loss and 150 ms RTT.
+  - 4 bots for 30 minutes with no disconnects at 1% loss and 150 ms RTT.
   - Downstream under 64 KB/s per client steady state.
   - Host machine RSS (simulation plus client) under 2× single-player RSS.
 
@@ -229,7 +231,7 @@
   - Divergence soak: 2 hours, 4 bots, a corpse-revival-heavy area. Target 0 hash mismatches not caused by injected faults.
   - Fault injection: drop a delta and confirm the hash detects it and resync repairs it.
   - Regression cases from the co-op catalogue: duplicated corpse revival, duplicated death spells, item-reference staleness, id collisions.
-- **Performance:** bytes per delta class, resync size and time, and client CPU for applying deltas at 8 players.
+- **Performance:** bytes per delta class, resync size and time, and client CPU for applying deltas at 4 players.
 - **Success criteria:**
   - Every co-op-catalogue regression case passes.
   - Resync completes in under 2 s (proposed).
@@ -273,7 +275,7 @@
   - A player interrupts a long craft, walks away, and resumes it later, matching single-player behaviour.
 - **Success criteria:**
   - 100% of the scripted danger cases stop fast-forward in ≤ 1 game turn.
-  - The fast-forward rate is reported in game-hours per real minute at N = 1, 4 and 8.
+  - The fast-forward rate is reported in game-hours per real minute at N = 1, 2 and 4.
 - **Design inputs:** decided (Q1–Q3, reconciliation §G). Still to specify before P1-6: what happens when the grace period expires. Q3 says the character remains, so expiry must not remove it; propose options at P1-6 time.
 
 ## P1-7: EOS validation (standalone test app, separate from the game)
@@ -285,7 +287,7 @@
   2. Client policy limited to Connect, Lobby and P2P. Confirm what the docs say about embedding the client credentials in a public build (baseline UNCONFIRMED).
   3. Connect with Device ID on Windows 10+, Linux (glibc ≥ 2.17) and macOS: create, log in again after restart, token refresh past 1 hour.
   4. Device ID loss: delete the credential, confirm a new pseudo-account, and draft the "reclaim character" flow.
-  5. Lobby: create with a join-code attribute; search by equality; 8 members join (confirm the lobby member cap, baseline UNCONFIRMED); owner leaves.
+  5. Lobby: create with a join-code attribute; search by equality; 4 members join (confirm the lobby member cap, baseline UNCONFIRMED); owner leaves.
   6. P2P: reliable and unreliable channels; measure maximum packet size from the SDK header (baseline UNCONFIRMED), throughput and RTT, direct versus Force Relays.
   7. NAT matrix: same LAN; two home NATs; one CGNAT or mobile hotspot; one restrictive corporate-style firewall. Record which fail.
   8. Throttling: provoke `EOS_TooManyRequests` and record the behaviour. Quotas from the portal.
@@ -322,7 +324,7 @@
     - no entity lost at an area boundary
     - an area with no players nearby is unloaded and saved
     - danger in area A stops fast-forward for everyone
-  - Metrics: RSS and tick cost per active area at 1, 2, 4 and 8 areas, using the P1-0 harness.
+  - Metrics: RSS and tick cost per active area at 1, 2 and 4 areas (at most one area per player), using the P1-0 harness.
   - CI: a headless multi-area soak with bots, comparing state hashes per area.
 - **Success criteria:**
   - A written cost report with the classification counts and measured per-area RSS and tick cost.
@@ -332,7 +334,7 @@
 
 ## 2. Performance measurement matrix (all prototypes)
 
-| Metric | 1 player | 4 players | 8 players | Prototypes |
+| Metric | 1 player | 2 players | 4 players | Prototypes |
 |---|---|---|---|---|
 | Tick time p50/p95/p99 (ms), per fixture | ✔ | ✔ | ✔ | P1-1, P1-2, P1-4 |
 | Per-phase breakdown (`do_turn` sections) | ✔ | ✔ | ✔ | P1-0, P1-2 |
@@ -341,7 +343,7 @@
 | Intent-to-ack latency under netem profiles | ✔ | ✔ | ✔ | P1-4 |
 | Resync size and time | ✔ | ✔ | ✔ | P1-5 |
 | Fast-forward rate (game-hours per real minute) | ✔ | ✔ | ✔ | P1-6 |
-| Per-area RSS and tick cost (1/2/4/8 areas) | — | — | — | P1-8 |
+| Per-area RSS and tick cost (1/2/4 areas) | — | — | — | P1-8 |
 
 **Hardware:**
 - Measurements are recorded per machine, with CPU, RAM and OS.
@@ -353,7 +355,7 @@
 - Each prototype has a report with measurements, guardrail log, risks found and a recommendation.
 - Go/no-go answers for:
   1. clock scheduler viability
-  2. 8-player CPU feasibility
+  2. 4-player CPU feasibility
   3. decide/execute conversion cost
   4. transport and process model
   5. mirror replication and desync
