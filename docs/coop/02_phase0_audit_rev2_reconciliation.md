@@ -116,3 +116,21 @@ The original wording is kept below as the record of what was asked.
 - P1-8 may be researched independently but must not silently expand implementation scope.
 - Every prototype is isolated, feature-flagged off by default, and must not remove or regress CDDA content.
 - Never push to CleverRaven.
+
+## H. Configurable world-time scale (owner requirement, 2026-11-28)
+
+The owner added a requirement when authorising P1-1. Full text and design are in `04_world_time_scale_and_p1-1_design.md`.
+
+- **What it adds:**
+  - One complete in-game day becomes configurable as **1–5 real hours**, so the world-time scale is S = 4.8–24 game seconds per real second.
+  - It applies consistently to every time-dependent system.
+  - The host is authoritative, and one scale is shared by all players.
+  - Input and network stay independent of S.
+  - Shared fast-forward stays a separate layer on top.
+- **What it amends:**
+  - §A and §C: "1 real second = 1 game second" is now the **compatibility baseline** (S = 1), not the fixed rule.
+  - **No default is chosen yet.** The default stays the baseline until the owner decides.
+- **Open question for the owner (Q7):**
+  - Scaling "creature actions" with S makes movement and combat S times faster in real time. At 1 h/day, a speed-100 character takes about 24 actions per real second.
+  - Confirm this is intended, or say whether only the day/night and world clocks should scale. The second option needs a separate design. See `04` §1.3.
+- **New risk R15:** CPU budget per game turn is 1/S real seconds, which is 41.7 ms at 1 h/day. P1-0 single-player fixtures already exceed this occasionally (combined p99 about 30 ms, max 55 ms; npcs_20 max 72 ms). Multiplayer adds more per-player work. P1-1 and P1-2 measure overruns.

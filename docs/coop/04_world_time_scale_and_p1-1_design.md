@@ -1,0 +1,142 @@
+# World-time scale requirement and P1-1 scheduler design
+
+- **Status:** requirement recorded 2026-11-28 from the owner's P1-1 authorisation. The design below is what P1-1 implements. The default day length is **not chosen** (see §1.3).
+- **Related:** `02_phase0_audit_rev2_reconciliation.md` §C and §G; `03_phase1_plan_rev2.md` P1-1 and P1-6.
+
+---
+
+## 1. Requirement: configurable world-time scale
+
+### 1.1 Owner's requirement (as given)
+
+- Host/world settings must eventually let the duration of one complete 24-hour in-game day be configured in **real-world hours**.
+- The intended selectable range is **1–5 real hours per in-game day**.
+- The **entire simulation scales consistently**, not only sleep or crafting. This covers creature actions, NPCs, hunger, thirst, diseases, injuries, crafting, construction, weather, temperature, item rot, vehicles, the day/night cycle and timed events.
+- **Multiplayer:** one authoritative world-time scale, controlled by the host and shared by every connected player.
+- **Network communication and real-world input responsiveness stay independent of simulation speed.**
+- **Shared fast-forward** (unanimous consent; solo-free for one player; stops on danger or disconnect) stays a **separate mechanism layered on top** of the configured normal speed.
+- **No default is assumed yet.** The current **1 real second = 1 game second** (24 real hours per in-game day) stays the compatibility baseline until a default is chosen explicitly.
+
+### 1.2 Definitions
+
+- `D`: real seconds per in-game day (the setting). Baseline: D = 86,400 s (24 h). Selectable target range: 3,600–18,000 s (1–5 h).
+- `S`: **world-time scale**, in game seconds per real second: `S = 86400 / D`. Baseline S = 1. Target range: **S = 4.8 (5 h/day) to S = 24 (1 h/day)**.
+- `F`: **fast-forward multiplier**, applied on top of S: effective rate = `S × F`. `F = 1` is normal speed. "Unbounded" F means as fast as the CPU allows. Fast-forward never changes `S`.
+
+| Real hours per in-game day | S (game s per real s) | One game turn (1 game s) lasts | 1 game hour lasts |
+|---|---|---|---|
+| 24 (baseline) | 1 | 1,000 ms | 60 min |
+| 5 | 4.8 | 208 ms | 12.5 min |
+| 4 | 6 | 167 ms | 10 min |
+| 3 | 8 | 125 ms | 7.5 min |
+| 2 | 12 | 83 ms | 5 min |
+| 1 | 24 | 41.7 ms | 2.5 min |
+
+### 1.3 Consequences that need the owner's attention (not decided here)
+
+1. **"Creature actions scale too" means combat and movement run S times faster in real time.**
+   - At 1 h/day (S = 24), a speed-100 character walking on flat ground covers about 24 tiles per real second, and a zombie attacks about 24 times per real second.
+   - At 5 h/day (S = 4.8), it is about 4.8 tiles or attacks per real second.
+   - This follows directly from the stated requirement, because CDDA defines action cost in moves per game second. The P1-1 design implements exactly this.
+   - If the intent was a shorter **day** but **unscaled action speed**, that is a different model: two clocks, which breaks "scale consistently". It would need its own design. **Question for the owner** (does not block P1-1, because the scheduler supports either answer at the clock boundary; see §2.6).
+2. **CPU budget shrinks with S.** The host must simulate S game turns per real second. Using P1-0's single-player numbers (one avatar):
+   - At S = 24 the per-turn budget is 41.7 ms. The P1-0 `combined` fixture already has p99 ≈ 27–34 ms and max 55 ms; `npcs_20` max is 72 ms. So overruns **will** occur at S = 24 even in single-player.
+   - At S = 4.8 the budget is 208 ms, and every P1-0 fixture fits.
+   - P1-1 measures this directly (§3).
+3. **Real-time feel at baseline S = 1** is unchanged from the Phase 0 plan: 1 game second per real second.
+
+---
+
+## 2. P1-1 scheduler architecture (designed for configurable S from the start)
+
+### 2.1 Layers
+
+The design has four layers. From the top down:
+
+1. **Real time** (`std::chrono::steady_clock`). Input polling, rendering, and later the network, run on real-time cadences that **do not depend on S**.
+2. **WorldClock.** It converts real time to game time: game time = `S × F × real time`, measured from an anchor point.
+   - The anchor is reset whenever S or F changes, on pause or resume, and when the simulation slips (see 2.5).
+   - It is the **only** place where S and F are used.
+3. **Fixed simulation tick**, defined in **game time**:
+   - 1 tick = 1/T game second, where T is ticks per turn (configurable: 1, 5, 10 or 20).
+   - Tick n is due at: anchor real time + n / (S × F × T).
+4. **Game systems**, which see only ticks and turns and never real time:
+   - **Per tick:** player-character move accrual and action execution.
+   - **Per turn** (every T ticks = 1 game second): everything `do_turn()` already does (monsters, NPCs, fields, items, weather, body, vehicles, timed events, …), **unchanged**.
+
+### 2.2 Why every system scales consistently
+
+Every time-dependent CDDA system already advances in **game turns or game durations**: `calendar::turn`, `once_every()`, `time_duration` and moves per turn. The scheduler changes only **how many real seconds one game turn takes**; it never changes what happens inside a game turn.
+
+So hunger, thirst, disease, wound healing, crafting progress, construction, weather, temperature, rot, vehicle physics, day/night and timed events all scale together **with no per-system changes and no JSON changes**.
+
+Changing S cannot desynchronise systems, because S never reaches them.
+
+### 2.3 Action points (moves)
+
+- The CDDA economy is unchanged. Each creature gets `speed` moves per game turn, actions cost their existing JSON/C++ move costs, and a creature may act while `moves > 0` and may go into debt.
+- **Player character (P1-1):** the turn's `speed` is spread across the T ticks of the next turn, in integer shares that sum exactly to `speed`. For speed 100 and T = 10 that is 10 per tick; remainders are distributed so the per-turn total is exact.
+  - **Positive balance cap:** an idle player cannot bank more than one turn of moves (`speed`). This is a co-op-audit lesson: banked moves let a player take several actions in a burst.
+  - **Debt carries over:** an action that costs more than the moves available drives the balance negative, and later ticks pay it off. A 200-move action therefore still takes 2 game seconds, as in single-player.
+  - Implemented without touching `character.cpp`: in clock mode, `do_turn()` records the moves that `Character::process_turn()` adds and spreads them across the next turn's ticks.
+- **Monsters and NPCs (P1-1):** keep CDDA's per-turn processing (`monmove()` / `process_npc_turn()` once per turn, unchanged).
+  - Moving monsters and NPCs to per-tick accrual (Phase 0 §4.1) is a separate, more invasive step. It changes AI interleaving inside `monmove()`, an upstream hot spot, and is not needed for scaling.
+  - It is listed as an outstanding item to measure after P1-1. Per-tick world entities are a scheduler extension, not a rewrite: the tick loop already exists.
+
+### 2.4 Input (independent of S)
+
+- In clock mode, the player phase of a turn runs the T ticks in real time.
+- While the player has `moves > 0`, the game reads input **only until the next tick deadline**. `get_player_input()` returns `TIMEOUT` at the deadline instead of blocking, and `TIMEOUT` costs no moves in clock mode.
+- While the player is in debt, input is not consumed. Keys stay in the input buffer and execute as soon as moves are positive again; the window is still redrawn and events are pumped.
+- The input poll interval is capped at a real-time value, which is S-independent.
+- At high S several ticks can fall inside one input poll. Those ticks are executed in a batch, so input latency is bounded by real time, not by S.
+- **Single-player menus pause the world** (P1-1 scope, as in the plan). A call that blocks for longer than a threshold (a menu or dialog) re-anchors the clock afterwards, so the world does not "catch up" after a menu closes. Non-pausing menus are P1-3's job.
+
+### 2.5 Overruns, catch-up and slip
+
+- A tick is **late** when it starts after its due time. **Lateness**, the real ms past due, is recorded for every tick.
+- When behind, the scheduler runs due ticks back-to-back (catch-up) up to a cap: the maximum catch-up lag, configurable, initially 250 ms real.
+- Beyond the cap, it **re-anchors**: the world runs slower than S for that moment, which is a "slip". Slips are counted and their total lost real time is recorded.
+- This gives the overrun metrics required by the owner: overrun count, worst lateness, slip count and slip time, alongside mean, percentiles and max.
+
+### 2.6 Fast-forward layer (separate from S)
+
+- `F` multiplies the rate on top of `S`.
+- In P1-1 (single-player), the **solo rule from decision Q2** applies: while the player is asleep or in a long activity, F = unbounded. That matches vanilla single-player, where activities run without waiting.
+- An option turns the solo rule off, to emulate multiplayer pacing where activities run at `S` (P1-6 adds unanimous consent and danger stops).
+- Input is still polled at the real-time cadence during fast-forward, so the player can interrupt it.
+- Ending fast-forward re-anchors the clock at the current game time.
+- If the owner later wants **day length scaled but action speed not scaled** (§1.3 question 1), the change point is the clock boundary, not the scheduler.
+
+### 2.7 Multiplayer forward-compatibility
+
+- `WorldClock` holds S, F and the anchor as **host state**. A later prototype replicates `{S, F, game tick at anchor}` to clients, which only render and predict. Clients never own S.
+- The tick loop is the place where per-player intents will be consumed (P1-4 and P1-5).
+- Network send and receive run on real-time cadences outside the tick loop, so they are S-independent by construction.
+
+### 2.8 Configuration in P1-1 (all off or baseline by default)
+
+| Option (debug page, labelled "[co-op prototype]") | Default | Meaning |
+|---|---|---|
+| `COOP_CLOCK_SCHEDULER` | `false` | Enables the clock-driven scheduler. Off means exactly vanilla behaviour. |
+| `COOP_REAL_HOURS_PER_DAY` | `24.0` | D in hours; range 1–24 for testing. 24 is the compatibility baseline S = 1. **Not a chosen default.** |
+| `COOP_TICKS_PER_TURN` | `10` | T (allowed: 1, 5, 10, 20). |
+| `COOP_SOLO_FAST_FORWARD` | `true` | Q2 solo rule: unbounded fast-forward during sleep or long activities. |
+
+Upstream's existing `TURN_DURATION` option ("Realtime turn progression") is a different mechanism: an input timeout that pauses the player. It is ignored while `COOP_CLOCK_SCHEDULER` is on.
+
+## 3. P1-1 measurement plan (P1-0 harness)
+
+- **Fixtures:** the same as P1-0. The avatar is driven by a scripted intent source: an idle profile, and a walk profile that steps back and forth. A real keyboard cannot be used headless.
+- **Matrix:**
+  - S ∈ {1, 4.8, 24} at T = 10
+  - T ∈ {1, 5, 10, 20} at S = 24, the stress case
+  - one solo fast-forward check
+- **Per run:**
+  - tick and turn cost (mean, p50, p95, p99, max)
+  - **share of turns over budget (1/S), overrun count, worst lateness, slips and slip time**
+  - achieved S (game seconds elapsed ÷ real seconds) and drift
+- **Unit tests:** clock maths with an injected fake time source (no real waiting), accrual shares, cap and debt, re-anchoring, fast-forward and slip rules.
+- **Acceptance:**
+  - With the flag off, behaviour is vanilla and the full upstream suite shows no new failures, run sequentially.
+  - With the flag on: drift under 0.5% over a long real-time run at S = 1; walk timing equals game time within 1 turn; per-turn AP totals are exact.

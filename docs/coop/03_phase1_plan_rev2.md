@@ -88,6 +88,12 @@
 
 ## P1-1: Clock-driven scheduler (single-player only)
 
+> **Amended 2026-11-28:** P1-1 must support a configurable world-time scale S (1–5 real hours per in-game day, baseline S = 1 kept as default) without a later scheduler rewrite. The authoritative design is `04_world_time_scale_and_p1-1_design.md` §2. Where it differs from the text below, `04` wins:
+> - The scheduler ticks in **game time**, and only the WorldClock knows S and F.
+> - Player-character moves accrue per tick. Monsters and NPCs keep per-turn processing in P1-1; per-tick world entities are an outstanding item.
+> - The S/T measurement matrix and the overrun, lateness and slip metrics are in `04` §3.
+> - Branch: `proto/p1-1-clock-scheduler`, cut from the approved `proto/p1-0-measurement-harness`, because P1-1 needs the P1-0 harness.
+
 - **Goal:** `do_turn` advances on wall-clock time at 1 real second = 1 game second, with sub-turn ticks. The avatar acts from a **queued intent**, not a blocking `handle_action()`. AP economy unchanged.
 - **Implementation goals:**
   1. A scheduler with configurable ticks per turn (try 5, 10 and 20).
