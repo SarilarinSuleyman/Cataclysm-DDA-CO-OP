@@ -120,7 +120,7 @@ Changing S cannot desynchronise systems, because S never reaches them.
 |---|---|---|
 | `COOP_CLOCK_SCHEDULER` | `false` | Enables the clock-driven scheduler. Off means exactly vanilla behaviour. |
 | `COOP_REAL_HOURS_PER_DAY` | `24.0` | D in hours; range 1–24 for testing. 24 is the compatibility baseline S = 1. **Not a chosen default.** |
-| `COOP_TICKS_PER_TURN` | `10` | T (allowed: 1, 5, 10, 20). |
+| `COOP_TICKS_PER_TURN` | `10` | T. The option accepts 1–20; P1-1 measured 1, 5, 10 and 20. |
 | `COOP_SOLO_FAST_FORWARD` | `true` | Q2 solo rule: unbounded fast-forward during sleep or long activities. |
 
 Upstream's existing `TURN_DURATION` option ("Realtime turn progression") is a different mechanism: an input timeout that pauses the player. It is ignored while `COOP_CLOCK_SCHEDULER` is on.
