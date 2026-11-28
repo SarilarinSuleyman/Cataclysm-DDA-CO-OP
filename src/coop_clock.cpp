@@ -1,11 +1,14 @@
 #include "coop_clock.h"
 
 #include <algorithm>
+#include <climits>
+#include <cstdint>
 #include <cmath>
 #include <thread>
 
 #include "avatar.h"
 #include "character.h"
+#include "coop_players.h"
 #include "options.h"
 #include "perf.h"
 #include "player_activity.h"
@@ -135,6 +138,7 @@ config current_config()
     c.real_hours_per_day = get_option<float>( "COOP_REAL_HOURS_PER_DAY" );
     c.ticks_per_turn = get_option<int>( "COOP_TICKS_PER_TURN" );
     c.solo_fast_forward = get_option<bool>( "COOP_SOLO_FAST_FORWARD" );
+    c.per_tick_creatures = get_option<bool>( "COOP_PER_TICK_CREATURES" );
     return c;
 }
 
@@ -206,7 +210,8 @@ void on_avatar_process_turn( avatar &u, int moves_before )
 }
 
 bool run_player_phase( avatar &u,
-                       const std::function<action_result( time_point deadline )> &keyboard_action )
+                       const std::function<action_result( time_point deadline )> &keyboard_action,
+                       const std::function<void( int tick_in_turn, int ticks_per_turn )> &world_tick )
 {
     scheduler_state &s = state();
     const config cfg = current_config();
@@ -279,48 +284,57 @@ bool run_player_phase( avatar &u,
         ++s.next_tick;
 
         if( u.has_effect( effect_sleep ) ) {
-            continue;
-        }
-        if( u.activity ) {
+            // Asleep: no actions this tick.
+        } else if( u.activity ) {
             while( u.get_moves() > 0 && u.activity ) {
                 u.process_activity();
             }
-            continue;
+        } else {
+            const time_point tick_deadline = ff ? now() : clock.due( s.next_tick );
+            while( u.get_moves() > 0 ) {
+                const time_point t0 = now();
+                action_result r;
+                if( s.provider != nullptr ) {
+                    r = s.provider->act( u );
+                } else {
+                    // Input is read on a real-time cadence that does not depend on S.
+                    s.deadline = std::max( tick_deadline, s.last_keyboard_poll + poll_interval );
+                    s.last_keyboard_poll = t0;
+                    s.deadline_active = true;
+                    r = keyboard_action( s.deadline );
+                    s.deadline_active = false;
+                }
+                if( r == action_result::game_over ) {
+                    return true;
+                }
+                const time_point t1 = now();
+                const time_point expected_end = s.provider != nullptr ? t0 : std::max( t0, s.deadline );
+                if( t1 > expected_end + pause_threshold ) {
+                    // A blocking menu or dialog: single-player menus pause the world.
+                    ++s.st.pauses;
+                    clock.anchor( t1, s.next_tick );
+                }
+                if( r == action_result::idle ) {
+                    break;
+                }
+                ++s.st.player_actions;
+                while( u.get_moves() > 0 && u.activity ) {
+                    u.process_activity();
+                }
+                if( u.activity ) {
+                    break;
+                }
+            }
         }
-        const time_point tick_deadline = ff ? now() : clock.due( s.next_tick );
-        while( u.get_moves() > 0 ) {
-            const time_point t0 = now();
-            action_result r;
-            if( s.provider != nullptr ) {
-                r = s.provider->act( u );
-            } else {
-                // Input is read on a real-time cadence that does not depend on S.
-                s.deadline = std::max( tick_deadline, s.last_keyboard_poll + poll_interval );
-                s.last_keyboard_poll = t0;
-                s.deadline_active = true;
-                r = keyboard_action( s.deadline );
-                s.deadline_active = false;
-            }
-            if( r == action_result::game_over ) {
-                return true;
-            }
-            const time_point t1 = now();
-            const time_point expected_end = s.provider != nullptr ? t0 : std::max( t0, s.deadline );
-            if( t1 > expected_end + pause_threshold ) {
-                // A blocking menu or dialog: single-player menus pause the world.
-                ++s.st.pauses;
-                clock.anchor( t1, s.next_tick );
-            }
-            if( r == action_result::idle ) {
-                break;
-            }
-            ++s.st.player_actions;
-            while( u.get_moves() > 0 && u.activity ) {
-                u.process_activity();
-            }
-            if( u.activity ) {
-                break;
-            }
+
+        // P1-2: other player characters, then (experiment) per-tick creatures.
+        coop_players::tick( k, ticks );
+        if( world_tick ) {
+            world_tick( k, ticks );
+        }
+        const int64_t work_us = std::max<int64_t>( 0, to_us( now() - t_now ) );
+        if( s.st.tick_work_us.size() < 1000000 ) { // bounded: measurement aid only
+            s.st.tick_work_us.push_back( static_cast<uint32_t>( std::min<int64_t>( work_us, UINT32_MAX ) ) );
         }
     }
     return false;

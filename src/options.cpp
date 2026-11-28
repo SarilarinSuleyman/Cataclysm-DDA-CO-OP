@@ -3063,6 +3063,12 @@ void options_manager::add_options_debug()
          1, 20, 10
        );
 
+    add( "COOP_PER_TICK_CREATURES", "debug",
+         to_translation( "[co-op prototype] Per-tick monster and NPC processing" ),
+         to_translation( "Experimental, only used by the clock-driven scheduler.  If true, monsters and NPCs receive their moves and act in every tick instead of once per game second.  Changes the order in which creatures act.  Off = normal behavior." ),
+         false
+       );
+
     add( "COOP_SOLO_FAST_FORWARD", "debug",
          to_translation( "[co-op prototype] Fast-forward sleep and long activities" ),
          to_translation( "Experimental, only used by the clock-driven scheduler.  If true, sleeping and long activities run as fast as possible, as in the normal game.  If false, they run at the clock's pace." ),

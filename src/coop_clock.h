@@ -17,6 +17,7 @@
 #include <cstdint>
 #include <functional>
 #include <optional>
+#include <vector>
 
 class avatar;
 
@@ -84,6 +85,9 @@ struct config {
     double real_hours_per_day = 24.0;
     int ticks_per_turn = 10;
     bool solo_fast_forward = true;
+    // P1-2 experiment: monsters/NPCs accrue moves and act per tick instead of
+    // once per turn. Off by default; only meaningful while the scheduler is on.
+    bool per_tick_creatures = false;
     int max_catchup_ms = 250;
     int pause_threshold_ms = 250;
     int input_poll_ms = 16;
@@ -110,6 +114,9 @@ struct stats {
     int64_t moves_capped = 0;         // positive balance above one turn discarded
     time_point first_tick{};
     time_point last_tick{};
+    // Real time spent inside each tick (player actions, other player
+    // characters, per-tick creatures), in microseconds, in tick order.
+    std::vector<uint32_t> tick_work_us;
 };
 const stats &get_stats();
 void reset_stats();
@@ -140,8 +147,11 @@ time_point now();
 // do_turn(): replaces the "avatar processes human input" block when enabled.
 // keyboard_action performs one vanilla player action (handle_action plus the
 // bookkeeping around it). Returns true when the game is over.
+// world_tick (optional): called at the end of every tick (P1-2 per-tick
+// creature experiment).
 bool run_player_phase( avatar &u,
-                       const std::function<action_result( time_point deadline )> &keyboard_action );
+                       const std::function<action_result( time_point deadline )> &keyboard_action,
+                       const std::function<void( int tick_in_turn, int ticks_per_turn )> &world_tick = {} );
 
 // do_turn(): call right after u.process_turn() with the moves the avatar had
 // before it. Takes the moves process_turn() added and spreads them over the

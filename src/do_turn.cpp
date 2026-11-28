@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -29,6 +30,7 @@
 #include "craft_reservation.h"
 #include "clzones.h"
 #include "coop_clock.h"
+#include "coop_players.h"
 #include "coordinates.h"
 #include "debug.h"
 #include "debug_capture.h"
@@ -422,7 +424,188 @@ void monmove()
 
     // Now, do active NPCs.
     for( npc &guy : g->all_npcs() ) {
+        if( coop_players::is_player_controlled( guy.getID() ) ) {
+            // Co-op P1-2: a player character, not an NPC: no NPC decisions.
+            coop_players::turn_upkeep( m, guy );
+            continue;
+        }
         process_npc_turn( m, guy );
+    }
+    g->cleanup_dead();
+}
+
+// Co-op prototype P1-2 experiment (option COOP_PER_TICK_CREATURES, off by
+// default; only used while the clock scheduler is on). The same work as
+// monmove(), split in two:
+//   coop_monmove_upkeep(): once per turn, where monmove() normally runs:
+//     relocation, process_turn() (effects etc.), fields, daily checks, motion
+//     alarm, NPC body upkeep. The moves process_turn() adds are recorded and
+//     removed again.
+//   coop_monmove_tick(): every scheduler tick: each creature gets its share of
+//     those moves and acts while it has moves (same action loops as monmove()
+//     and process_npc_turn()).
+// monmove() itself is unchanged and remains the default.
+std::unordered_map<const Creature *, int> &coop_pending_creature_moves()
+{
+    static std::unordered_map<const Creature *, int> pending;
+    return pending;
+}
+
+bool coop_per_tick_creatures()
+{
+    return coop_clock::enabled() && coop_clock::current_config().per_tick_creatures;
+}
+
+void coop_monmove_upkeep()
+{
+    g->cleanup_dead();
+    map &m = get_map();
+    avatar &u = get_avatar();
+    std::unordered_map<const Creature *, int> &pending = coop_pending_creature_moves();
+    pending.clear();
+
+    for( monster &critter : g->all_monsters() ) {
+        if( !m.inbounds( critter.pos_abs() ) ) {
+            continue;
+        }
+        const tripoint_bub_ms critter_pos = critter.pos_bub( m );
+        if( !critter.is_dead() && ( m.impassable( critter_pos ) &&
+                                    !m.get_impassable_field_at( critter_pos ).has_value() ) &&
+            !critter.can_move_to( critter_pos ) ) {
+            dbg( D_ERROR ) << "game:monmove: " << critter.name()
+                           << " can't move to its location!  (" << critter_pos.x()
+                           << ":" << critter_pos.y() << ":" << critter_pos.z() << "), "
+                           << m.tername( critter_pos );
+            bool okay = false;
+            for( const tripoint_bub_ms &dest : m.points_in_radius( critter_pos, 3 ) ) {
+                if( critter.can_move_to( dest ) && g->is_empty( dest ) ) {
+                    critter.setpos( m, dest );
+                    okay = true;
+                    break;
+                }
+            }
+            if( !okay ) {
+                critter.die( &m, nullptr );
+            }
+        }
+        if( !critter.is_dead() ) {
+            const int before = critter.get_moves();
+            critter.process_turn();
+            pending[&critter] = critter.get_moves() - before;
+            critter.set_moves( before );
+        }
+        m.creature_in_field( critter );
+        if( calendar::once_every( 1_days ) ) {
+            if( critter.has_flag( mon_flag_MILKABLE ) ) {
+                critter.refill_udders();
+            }
+            critter.try_biosignature();
+            critter.try_reproduce();
+        }
+        if( !critter.is_dead() && !critter.is_hallucination() &&
+            rl_dist( u.pos_abs(), critter.pos_abs() ) < u.enchantment_cache->modify_value(
+                enchant_vals::mod::MOTION_ALARM, 0 ) ) {
+            if( u.has_active_bionic( bio_alarm ) ) {
+                u.mod_power_level( -bio_alarm->power_trigger );
+                add_msg( m_warning, _( "Your motion alarm goes off!" ) );
+                g->cancel_activity_or_ignore_query( distraction_type::motion_alarm,
+                                                    _( "Your motion alarm goes off!" ) );
+            } else {
+                add_msg( m_warning, _( "You suddenly feel alerted!" ) );
+                g->cancel_activity_or_ignore_query( distraction_type::motion_alarm,
+                                                    _( "Your instincts warn you for danger!" ) );
+            }
+            if( u.has_effect( effect_sleep ) ) {
+                u.wake_up();
+            }
+        }
+    }
+    g->cleanup_dead();
+    g->despawn_nonlocal_monsters();
+
+    for( npc &guy : g->all_npcs() ) {
+        if( coop_players::is_player_controlled( guy.getID() ) ) {
+            coop_players::turn_upkeep( m, guy );
+            continue;
+        }
+        if( guy.is_mounted() ) {
+            guy.check_mount_is_spooked();
+        }
+        m.creature_in_field( guy );
+        if( !guy.has_effect( effect_npc_suspend ) ) {
+            const int before = guy.get_moves();
+            guy.process_turn();
+            pending[&guy] = guy.get_moves() - before;
+            guy.set_moves( before );
+        }
+        if( !guy.is_dead() ) {
+            cata_timer npc_update_body_timer( "npc_update_body" );
+            guy.npc_update_body();
+            guy.review_rest();
+        }
+    }
+    g->cleanup_dead();
+}
+
+void coop_monmove_tick( int tick_in_turn, int ticks_per_turn )
+{
+    cata_timer creature_tick_timer( "coop_creature_tick" );
+    map &m = get_map();
+    std::unordered_map<const Creature *, int> &pending = coop_pending_creature_moves();
+
+    for( monster &critter : g->all_monsters() ) {
+        if( critter.is_dead() || !m.inbounds( critter.pos_abs() ) ) {
+            continue;
+        }
+        // No upkeep record yet (first turn in this mode, or spawned this
+        // turn): use the creature's speed, as for player characters.
+        const auto it = pending.find( &critter );
+        const int turn_moves = it != pending.end() ? it->second :
+                               ( critter.has_effect( effect_ridden ) ? 0 : critter.get_speed() );
+        critter.mod_moves( coop_clock::move_share( turn_moves, ticks_per_turn, tick_in_turn ) );
+        while( critter.get_moves() > 0 && !critter.is_dead() && !critter.has_effect( effect_ridden ) ) {
+            critter.made_footstep = false;
+            if( !critter.has_effect( effect_controlled ) ) {
+                critter.plan();
+            } else {
+                critter.set_moves( 0 );
+                break;
+            }
+            critter.move();
+            critter.process_triggers();
+            m.creature_in_field( critter );
+        }
+    }
+    g->cleanup_dead();
+
+    for( npc &guy : g->all_npcs() ) {
+        if( guy.is_dead() || coop_players::is_player_controlled( guy.getID() ) ) {
+            continue;
+        }
+        const auto it = pending.find( &guy );
+        const int turn_moves = it != pending.end() ? it->second :
+                               ( guy.has_effect( effect_npc_suspend ) ? 0 : guy.get_speed() );
+        guy.mod_moves( coop_clock::move_share( turn_moves, ticks_per_turn, tick_in_turn ) );
+        int turns = 0;
+        int real_count = 0;
+        const int count_limit = std::max( 10, guy.get_moves() / 64 );
+        while( !guy.is_dead() && ( !guy.in_sleep_state() ||
+                                   guy.activity.id() == ACT_OPERATION || guy.activity.id() == ACT_MIGRATION_CANCEL ) &&
+               guy.get_moves() > 0 && turns < 10 ) {
+            const int moves = guy.get_moves();
+            const bool has_destination = guy.has_destination_activity();
+            guy.move();
+            if( moves == guy.get_moves() ) {
+                real_count++;
+                if( has_destination == guy.has_destination_activity() || real_count > count_limit ) {
+                    turns++;
+                }
+            }
+        }
+        if( turns == 10 ) {
+            add_msg( _( "%s faints!" ), guy.get_name() );
+            guy.reboot();
+        }
     }
     g->cleanup_dead();
 }
@@ -694,7 +877,9 @@ bool game::do_turn()
             return acted || u.get_moves() != pre_moves ? coop_clock::action_result::acted :
                    coop_clock::action_result::idle;
         };
-        if( coop_clock::run_player_phase( u, keyboard_action ) ) {
+        const std::function<void( int, int )> world_tick = coop_per_tick_creatures() ?
+                std::function<void( int, int )>( coop_monmove_tick ) : std::function<void( int, int )>();
+        if( coop_clock::run_player_phase( u, keyboard_action, world_tick ) ) {
             return turn_handler::cleanup_at_end();
         }
         sounds::reset_markers();
@@ -853,7 +1038,12 @@ bool game::do_turn()
     {
         cata_timer monmove_timer( "monmove" );
         // process monster and npc turn
-        monmove();
+        if( coop_per_tick_creatures() ) {
+            // Co-op P1-2 experiment: acting happens per tick in the player phase.
+            coop_monmove_upkeep();
+        } else {
+            monmove();
+        }
     }
     if( calendar::once_every( time_between_npc_OM_moves ) ) {
         cata_timer overmap_npc_move_timer( "overmap_npc_move" );
