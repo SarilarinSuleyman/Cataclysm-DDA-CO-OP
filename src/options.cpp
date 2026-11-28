@@ -3043,6 +3043,31 @@ void options_manager::add_options_debug()
          false
 #endif
        );
+
+    add_empty_line();
+
+    // Co-op prototype P1-1 (docs/coop/04_world_time_scale_and_p1-1_design.md).
+    add( "COOP_CLOCK_SCHEDULER", "debug", to_translation( "[co-op prototype] Clock-driven scheduler" ),
+         to_translation( "Experimental.  If true, game time advances on a real-time clock instead of waiting for your input.  Your character's moves arrive in small ticks; menus still pause the game.  Off = normal game behavior." ),
+         false
+       );
+
+    add( "COOP_REAL_HOURS_PER_DAY", "debug",
+         to_translation( "[co-op prototype] Real hours per in-game day" ),
+         to_translation( "Experimental, only used by the clock-driven scheduler.  How many real hours one 24-hour in-game day lasts.  24 = one real second per game second (the normal pace).  The whole simulation scales: movement, combat, needs, crafting, weather and everything else." ),
+         1.0, 24.0, 24.0, 0.1
+       );
+
+    add( "COOP_TICKS_PER_TURN", "debug", to_translation( "[co-op prototype] Ticks per game turn" ),
+         to_translation( "Experimental, only used by the clock-driven scheduler.  How many sub-steps each game second is divided into for your character's moves.  Higher = smoother and more responsive, slightly more CPU." ),
+         1, 20, 10
+       );
+
+    add( "COOP_SOLO_FAST_FORWARD", "debug",
+         to_translation( "[co-op prototype] Fast-forward sleep and long activities" ),
+         to_translation( "Experimental, only used by the clock-driven scheduler.  If true, sleeping and long activities run as fast as possible, as in the normal game.  If false, they run at the clock's pace." ),
+         true
+       );
 }
 
 void options_manager::add_options_android()

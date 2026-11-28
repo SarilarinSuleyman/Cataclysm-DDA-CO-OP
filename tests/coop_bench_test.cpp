@@ -35,9 +35,11 @@
 #include <vector>
 
 #include "avatar.h"
+#include "avatar_action.h"
 #include "calendar.h"
 #include "cata_catch.h"
 #include "character.h"
+#include "coop_clock.h"
 #include "coordinates.h"
 #include "creature.h"
 #include "creature_tracker.h"
@@ -495,6 +497,156 @@ void run_fixture( const bench_config &cfg, const fixture &fx )
     clear_map();
 }
 
+
+// ---------------------------------------------------------------------------
+// P1-1: the same fixtures driven by the clock-driven scheduler in real time.
+//
+//   COOP_BENCH_HOURS      real hours per in-game day (default 24 = 1:1 baseline)
+//   COOP_BENCH_TICKS      ticks per game turn (default 10)
+//   COOP_BENCH_SECONDS    real seconds per fixture (default 20)
+//   COOP_BENCH_PROFILE    "walk" (default) or "idle" scripted player intents
+//   COOP_BENCH_SOLO_FF    1 = solo fast-forward rule on (default 0, so pacing
+//                         is measured; the bench avatar never sleeps anyway)
+
+// Scripted player: steps east and west alternately whenever it has moves.
+class bench_intents : public coop_clock::intent_provider
+{
+    public:
+        explicit bench_intents( bool walk ) : walk( walk ) {}
+        bool walk;
+        int dir = 1;
+        coop_clock::action_result act( avatar &u ) override {
+            if( !walk ) {
+                return coop_clock::action_result::idle;
+            }
+            const int before = u.get_moves();
+            avatar_action::move( u, get_map(), tripoint_rel_ms( dir, 0, 0 ) );
+            dir = -dir;
+            if( u.get_moves() == before ) {
+                // The move failed or cost nothing: spend the moves so a stuck
+                // walker cannot spin inside one tick.
+                u.set_moves( 0 );
+            }
+            return coop_clock::action_result::acted;
+        }
+};
+
+void run_fixture_clock( const bench_config &cfg, const fixture &fx )
+{
+    rng_set_engine_seed( 20261128 );
+    override_option no_autosave( "AUTOSAVE", "false" );
+
+    coop_clock::config ccfg;
+    ccfg.enabled = true;
+    ccfg.real_hours_per_day = std::max( 1.0, std::atof( env_str( "COOP_BENCH_HOURS", "24" ).c_str() ) );
+    ccfg.ticks_per_turn = std::max( 1, env_int( "COOP_BENCH_TICKS", 10 ) );
+    ccfg.solo_fast_forward = env_int( "COOP_BENCH_SOLO_FF", 0 ) != 0;
+    const int seconds = std::max( 1, env_int( "COOP_BENCH_SECONDS", 20 ) );
+    const bool walk = env_str( "COOP_BENCH_PROFILE", "walk" ) != "idle";
+
+    std::string reason;
+    if( !fx.setup( reason ) ) {
+        WARN( "coop_bench_clock: fixture " << fx.name << " skipped: " << reason );
+        return;
+    }
+    avatar &u = get_avatar();
+    if( !u.has_trait( trait_DEBUG_NODMG ) ) {
+        u.toggle_trait( trait_DEBUG_NODMG );
+    }
+    u.set_moves( 0 );
+
+    // Safe mode would stop the walker with a blocking "move anyway?" prompt
+    // whenever a hostile is in view (avatar_action::move -> look_around). That
+    // prompt is itself a P1-3 item; the benchmark measures pacing, so it is off.
+    const safe_mode_type old_safe_mode = g->safe_mode;
+    g->safe_mode = SAFE_MODE_OFF;
+
+    bench_intents intents( walk );
+    coop_clock::set_config_override( ccfg );
+    coop_clock::set_intent_provider( &intents );
+    coop_clock::reset();
+    coop_clock::reset_stats();
+
+    const double scale = 86400.0 / ( ccfg.real_hours_per_day * 3600.0 );
+    const uint64_t budget_us = static_cast<uint64_t>( 1e6 / scale );
+    const time_point game_start = calendar::turn;
+    const auto real_start = std::chrono::steady_clock::now();
+    const auto real_end = real_start + std::chrono::seconds( seconds );
+
+    std::vector<turn_sample> samples;
+    int turn = 0;
+    while( std::chrono::steady_clock::now() < real_end ) {
+        u.set_all_parts_hp_to_max();
+        const timer_snapshot pre = take_snapshot();
+        const auto t0 = std::chrono::steady_clock::now();
+        g->do_turn();
+        const auto t1 = std::chrono::steady_clock::now();
+        const timer_snapshot post = take_snapshot();
+        turn_sample s;
+        s.turn = turn++;
+        s.wall_us = static_cast<uint64_t>(
+                        std::chrono::duration_cast<std::chrono::microseconds>( t1 - t0 ).count() );
+        s.compute_us = post.root - pre.root;
+        for( const auto &[name, us] : post.phases ) {
+            const auto prev = pre.phases.find( name );
+            const uint64_t delta = us - ( prev == pre.phases.end() ? 0 : prev->second );
+            if( delta > 0 ) {
+                s.phases[name] = delta;
+            }
+        }
+        samples.push_back( std::move( s ) );
+        REQUIRE_FALSE( u.is_dead_state() );
+    }
+    const double real_elapsed = std::chrono::duration<double>( std::chrono::steady_clock::now() -
+                                real_start ).count();
+    const double game_elapsed = to_seconds<double>( calendar::turn - game_start );
+    const coop_clock::stats st = coop_clock::get_stats();
+    coop_clock::set_intent_provider( nullptr );
+    coop_clock::set_config_override( std::nullopt );
+    coop_clock::reset();
+    g->safe_mode = old_safe_mode;
+
+    bench_config csv_cfg = cfg;
+    std::ostringstream label;
+    label << cfg.run_label << "_h" << ccfg.real_hours_per_day << "_t" << ccfg.ticks_per_turn
+          << "_" << ( walk ? "walk" : "idle" );
+    csv_cfg.run_label = label.str();
+    write_csv( csv_cfg, fx.name, samples );
+
+    std::vector<uint64_t> compute;
+    uint64_t over_budget = 0;
+    uint64_t worst = 0;
+    for( const turn_sample &s : samples ) {
+        compute.push_back( s.compute_us );
+        worst = std::max( worst, s.compute_us );
+        if( s.compute_us > budget_us ) {
+            ++over_budget;
+        }
+    }
+    const double achieved = real_elapsed > 0 ? game_elapsed / real_elapsed : 0.0;
+    std::ostringstream o;
+    o << "[coop_bench_clock] run=" << csv_cfg.run_label << " fixture=" << fx.name
+      << " hours_per_day=" << ccfg.real_hours_per_day << " S=" << scale
+      << " T=" << ccfg.ticks_per_turn << " profile=" << ( walk ? "walk" : "idle" ) << "\n"
+      << "  turns=" << samples.size() << " real_s=" << real_elapsed << " game_s=" << game_elapsed
+      << " achieved_S=" << achieved << " drift_pct=" << ( achieved / scale - 1.0 ) * 100.0 << "\n"
+      << "  turn compute us: p50=" << percentile( compute, 50 ) << " p95=" << percentile( compute, 95 )
+      << " p99=" << percentile( compute, 99 ) << " max=" << worst
+      << "  budget_us=" << budget_us << " over_budget=" << over_budget << " ("
+      << ( samples.empty() ? 0.0 : 100.0 * static_cast<double>( over_budget ) / samples.size() )
+      << "%)\n"
+      << "  ticks=" << st.ticks << " late>1ms=" << st.late_ticks << " late>10ms=" << st.late_ticks_10ms
+      << " worst_late_us=" << st.worst_lateness_us << " slips=" << st.slips
+      << " slip_ms=" << st.slip_us / 1000 << " pauses=" << st.pauses
+      << " ff_ticks=" << st.ff_ticks << "\n"
+      << "  player_actions=" << st.player_actions << " moves_granted=" << st.moves_granted
+      << " moves_capped=" << st.moves_capped << "\n";
+    std::cout << o.str() << std::flush;
+
+    clear_avatar();
+    clear_map();
+}
+
 } // namespace
 
 TEST_CASE( "coop_bench_do_turn", "[.][coop_bench]" )
@@ -503,6 +655,16 @@ TEST_CASE( "coop_bench_do_turn", "[.][coop_bench]" )
     for( const fixture &fx : make_fixtures() ) {
         DYNAMIC_SECTION( fx.name ) {
             run_fixture( cfg, fx );
+        }
+    }
+}
+
+TEST_CASE( "coop_bench_clock", "[.][coop_bench_clock]" )
+{
+    const bench_config cfg = read_config();
+    for( const fixture &fx : make_fixtures() ) {
+        DYNAMIC_SECTION( fx.name ) {
+            run_fixture_clock( cfg, fx );
         }
     }
 }

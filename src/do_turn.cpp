@@ -28,6 +28,7 @@
 #include "cata_variant.h"
 #include "craft_reservation.h"
 #include "clzones.h"
+#include "coop_clock.h"
 #include "coordinates.h"
 #include "debug.h"
 #include "debug_capture.h"
@@ -657,7 +658,63 @@ bool game::do_turn()
     }
 
     // avatar processes human input through handle_action()
-    if( !u.has_effect( effect_sleep ) || uquit == QUIT_WATCH ) {
+    if( coop_clock::enabled() && uquit != QUIT_WATCH ) {
+        // Co-op prototype P1-1: the player phase runs on a real-time clock
+        // (docs/coop/04_world_time_scale_and_p1-1_design.md). One keyboard action
+        // mirrors one iteration of the vanilla input loop below.
+        const auto keyboard_action = [&]( coop_clock::time_point ) {
+            cata_timer player_action_timer( "player_action" );
+            m.process_falling();
+            cleanup_dead();
+            mon_info_update();
+            for( npc &guy : all_npcs() ) {
+                if( rl_dist( guy.pos_bub(), u.pos_bub() ) < MAX_VIEW_DISTANCE ) {
+                    sounds::process_sound_markers( &guy );
+                }
+            }
+            explosion_handler::process_explosions();
+            sounds::process_sound_markers( &u );
+            if( !u.activity && ( !u.has_distant_destination() || calendar::once_every( 10_seconds ) ) ) {
+                wait_popup_reset();
+                ui_manager::redraw();
+            }
+            if( queue_screenshot ) {
+                take_screenshot();
+                queue_screenshot = false;
+            }
+            const int pre_moves = u.get_moves();
+            const bool acted = handle_action();
+            if( acted ) {
+                ++moves_since_last_save;
+                u.action_taken();
+            }
+            if( is_game_over() ) {
+                return coop_clock::action_result::game_over;
+            }
+            return acted || u.get_moves() != pre_moves ? coop_clock::action_result::acted :
+                   coop_clock::action_result::idle;
+        };
+        if( coop_clock::run_player_phase( u, keyboard_action ) ) {
+            return turn_handler::cleanup_at_end();
+        }
+        sounds::reset_markers();
+        if( u.activity ) {
+            // Same per-turn activity checks as the vanilla branch below.
+            static auto clock_key_poll = std::chrono::steady_clock::now();
+            const auto key_now = std::chrono::steady_clock::now();
+            if( key_now - clock_key_poll > std::chrono::milliseconds( 100 ) ) {
+                cata_timer player_handle_key_blocking_activity_timer( "handle_key_blocking_activity" );
+                handle_key_blocking_activity();
+                clock_key_poll = key_now;
+            }
+            mon_info_update();
+            for( std::pair<const distraction_type, std::string> &dist : u.activity.get_distractions() ) {
+                if( cancel_activity_or_ignore_query( dist.first, dist.second ) ) {
+                    break;
+                }
+            }
+        }
+    } else if( !u.has_effect( effect_sleep ) || uquit == QUIT_WATCH ) {
         if( u.get_moves() > 0 || uquit == QUIT_WATCH ) {
             cata_timer player_turn_timer( "player_turn" );
             while( u.get_moves() > 0 || uquit == QUIT_WATCH ) {
@@ -812,7 +869,12 @@ bool game::do_turn()
     {
         cata_timer process_turn_timer( "process_turn" );
         // replenish avatar moves
+        const int moves_before_process_turn = u.get_moves();
         u.process_turn();
+        if( coop_clock::enabled() ) {
+            // Clock mode spreads these moves over the next turn's ticks.
+            coop_clock::on_avatar_process_turn( u, moves_before_process_turn );
+        }
     }
 
     if( u.get_moves() < 0 && get_option<bool>( "FORCE_REDRAW" ) ) {

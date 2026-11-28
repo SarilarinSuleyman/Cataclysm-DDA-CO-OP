@@ -30,6 +30,7 @@
 #include "clzones.h"
 #include "color.h"
 #include "construction.h"
+#include "coop_clock.h"
 #include "creature_tracker.h"
 #include "cursesdef.h"
 #include "damage.h"
@@ -186,6 +187,24 @@ extern bool add_key_to_quick_shortcuts( int key, const std::string &category, bo
 #endif
 
 static bool has_vehicle_control( avatar &player_character );
+
+// Co-op prototype P1-1: while the clock scheduler waits for a key, input polling
+// ends at its tick deadline instead of blocking (see coop_clock.h).
+static int coop_input_timeout_ms( int normal_ms )
+{
+    if( !coop_clock::input_deadline_active() ) {
+        return normal_ms;
+    }
+    const long long remaining = std::chrono::duration_cast<std::chrono::milliseconds>(
+                                    coop_clock::input_deadline() - coop_clock::now() ).count();
+    return static_cast<int>( std::clamp<long long>( remaining, 1, normal_ms ) );
+}
+
+static bool coop_input_deadline_passed()
+{
+    return coop_clock::input_deadline_active() &&
+           coop_clock::now() >= coop_clock::input_deadline();
+}
 
 namespace
 {
@@ -345,6 +364,9 @@ input_context game::get_player_input( std::string &action )
 
         creature_tracker &creatures = get_creature_tracker();
         do {
+            if( coop_clock::input_deadline_active() ) {
+                ctxt.set_timeout( coop_input_timeout_ms( 125 ) );
+            }
             if( bWeatherEffect && get_option<bool>( "ANIMATION_RAIN" ) ) {
                 /*
                 Location to add rain drop animation bits! Since it refreshes w_terrain it can be added to the animation section easily
@@ -462,13 +484,18 @@ input_context game::get_player_input( std::string &action )
 
             ui_manager::redraw_invalidated();
         } while( handle_mouseview( ctxt, action ) && uquit != QUIT_WATCH
-                 && ( action != "TIMEOUT" || !current_turn.has_timeout_elapsed() ) );
+                 && ( action != "TIMEOUT" || !current_turn.has_timeout_elapsed() )
+                 && !( action == "TIMEOUT" && coop_input_deadline_passed() ) );
         ctxt.reset_timeout();
     } else {
-        ctxt.set_timeout( 125 );
+        ctxt.set_timeout( coop_input_timeout_ms( 125 ) );
         while( handle_mouseview( ctxt, action ) ) {
-            if( action == "TIMEOUT" && current_turn.has_timeout_elapsed() ) {
+            if( action == "TIMEOUT" && ( current_turn.has_timeout_elapsed() ||
+                                         coop_input_deadline_passed() ) ) {
                 break;
+            }
+            if( coop_clock::input_deadline_active() ) {
+                ctxt.set_timeout( coop_input_timeout_ms( 125 ) );
             }
         }
         ctxt.reset_timeout();
@@ -2314,6 +2341,11 @@ bool game::do_regular_action( action_id &act, avatar &player_character,
             break;
 
         case ACTION_TIMEOUT:
+            if( coop_clock::input_deadline_active() ) {
+                // Clock scheduler: no key before the tick deadline costs nothing;
+                // game time advances on its own.
+                break;
+            }
             if( check_safe_mode_allowed( false ) ) {
                 player_character.pause();
             }
