@@ -69,6 +69,7 @@ struct clock_fixture {
     fake_time time;
     idle_host host;
     override_option no_autosave{ "AUTOSAVE", "false" };
+    safe_mode_type old_safe_mode = g->safe_mode;
     explicit clock_fixture( bool per_tick ) {
         coop_clock::config cfg;
         cfg.enabled = true;
@@ -89,6 +90,12 @@ struct clock_fixture {
         coop_clock::set_time_source( nullptr );
         coop_clock::set_config_override( std::nullopt );
         coop_clock::reset();
+        // Leave no monsters, NPCs or "monster spotted" state behind: do_turn()
+        // set safe mode to STOP and cached the visible monsters, which made
+        // later tests' avatar_action::move() refuse to move.
+        clear_map();
+        g->safe_mode = old_safe_mode;
+        g->mon_info_update();
     }
 };
 
