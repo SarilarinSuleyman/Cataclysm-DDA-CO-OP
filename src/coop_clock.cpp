@@ -146,7 +146,12 @@ void set_config_override( const std::optional<config> &cfg )
 
 bool enabled()
 {
-    return current_config().enabled;
+    // Called twice per turn even when off: read only the one option needed.
+    const scheduler_state &s = state();
+    if( s.cfg_override ) {
+        return s.cfg_override->enabled;
+    }
+    return get_option<bool>( "COOP_CLOCK_SCHEDULER" );
 }
 
 const stats &get_stats()
