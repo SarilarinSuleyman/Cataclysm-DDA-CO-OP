@@ -241,7 +241,13 @@ int add_npcs( int count )
     for( int i = 0; i < count; ++i ) {
         tripoint_bub_ms p;
         if( random_free_tile( p, 4, 30 ) ) {
-            spawn_npc( p.xy(), i % 2 == 0 ? "thug" : "test_talker" );
+            npc &guy = spawn_npc( p.xy(), i % 2 == 0 ? "thug" : "test_talker" );
+            // An NPC whose attitude is NPCATT_TALK walks up and opens the dialogue
+            // UI from inside monmove() (npc::execute_action -> avatar::talk_to),
+            // which crashes without a UI and would block a real player. Use
+            // attitudes that never start a conversation: half hostile, half
+            // indifferent. (Recorded as a P1-0 finding.)
+            guy.set_attitude( i % 2 == 0 ? NPCATT_KILL : NPCATT_NULL );
             ++placed;
         }
     }
