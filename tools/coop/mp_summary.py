@@ -31,7 +31,7 @@ def parse(paths):
                     continue
                 if cur is None or not line.startswith("  "):
                     continue
-                prefix = line.split()[0] if line.split() else ""
+                prefix = line.split()[0].split("=")[0] if line.split() else ""
                 parts = [(prefix, line)]
                 if prefix == "counts_before" and "counts_after" in line:
                     before, after = line.split("counts_after", 1)
