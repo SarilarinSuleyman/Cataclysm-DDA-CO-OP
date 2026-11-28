@@ -134,3 +134,11 @@ The owner added a requirement when authorising P1-1. Full text and design are in
   - Scaling "creature actions" with S makes movement and combat S times faster in real time. At 1 h/day, a speed-100 character takes about 24 actions per real second.
   - Confirm this is intended, or say whether only the day/night and world clocks should scale. The second option needs a separate design. See `04` §1.3.
 - **New risk R15:** CPU budget per game turn is 1/S real seconds, which is 41.7 ms at 1 h/day. P1-0 single-player fixtures already exceed this occasionally (combined p99 about 30 ms, max 55 ms; npcs_20 max 72 ms). Multiplayer adds more per-player work. P1-1 and P1-2 measure overruns.
+
+### H.1 Answer to Q7 (owner, 2026-11-28)
+
+- The day length controls **world time** only. Player movement, combat and action pacing stay playable in real time.
+- Long activities and passive time-dependent systems follow world time.
+- Input, rendering and network are independent of the world-time scale. Shared fast-forward stays a separate layer.
+- Recorded as an architectural requirement in `04` §4, together with how the scheduler accommodates it: two clock rates, the action-point model kept. Not implemented in P1-1.
+- **Risk R15 is reduced:** the world-time scale no longer multiplies action-paced CPU load (AI, combat). The cost of advancing world-paced systems faster remains and must be measured.

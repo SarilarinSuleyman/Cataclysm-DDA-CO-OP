@@ -125,6 +125,11 @@
   - `update_map` shifts or monster bursts spike past the budget. Fallback: allow a tick to overrun and catch up, capped. Then profile the specific system.
   - Input layer not pollable on some backends. Fallback: an input thread that only produces intents.
 
+## P1-1 follow-ups (approved as separate steps, not started)
+
+- **P1-1a: per-tick monster and NPC processing experiment.** Approved by the owner on 2026-11-28 as a separate measured experiment; see `04` §5.
+- **World time vs action pace (decision Q7).** A recorded architectural requirement; see `04` §4. It needs its own scheduled, measured step, to be planned with the owner before implementation.
+
 ## P1-2: N characters in one process, scripted (1 / 4 / 8)
 
 - **Goal:** measure host simulation cost with 1, 4 and 8 player-equivalent `Character`s in one shared bubble, without networking.

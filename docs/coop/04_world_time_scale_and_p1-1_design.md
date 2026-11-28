@@ -140,3 +140,75 @@ Upstream's existing `TURN_DURATION` option ("Realtime turn progression") is a di
 - **Acceptance:**
   - With the flag off, behaviour is vanilla and the full upstream suite shows no new failures, run sequentially.
   - With the flag on: drift under 0.5% over a long real-time run at S = 1; walk timing equals game time within 1 turn; per-turn AP totals are exact.
+
+---
+
+## 4. Decision Q7 (owner, 2026-11-28): world time is separate from action pace
+
+### 4.1 Requirement (recorded; not implemented in P1-1)
+
+The configurable day length controls the passage of **world time**. It does **not** speed up real-time player control and combat.
+
+| Concept | Follows |
+|---|---|
+| World-time scale (host setting, eventually 1–5 real hours per 24 game hours) | Host setting; one authoritative value for all players |
+| Input, rendering, network responsiveness | Real time; independent of the world-time scale |
+| Player movement, combat and action pacing | **Real time at a playable pace**, not scaled to 24× at 1 h/day |
+| Long-duration activities (crafting, construction, reading, sleep) | **World time** (scaled) |
+| Passive and time-dependent systems (hunger, thirst, disease, injuries, weather, temperature, item rot, day/night, timed events) | **World time** (scaled) |
+| Shared fast-forward | A separate layer on top of normal speed |
+
+This **supersedes §1.1's "the entire simulation scales consistently"** wherever the two conflict, and it answers the §1.3 question. **The current P1-1 implementation is unchanged.** At the 1:1 baseline both clocks coincide, so P1-1's behaviour is already correct there.
+
+### 4.2 How the P1-1 scheduler and the CDDA action-point model accommodate it
+
+The change is to give the clock **two rates instead of one**. The tick loop and the action-point (moves) economy stay as they are.
+
+1. **Action time** drives the tick loop. Creatures gain `speed` moves per **action second**, and one action second lasts one real second at every world-time setting.
+   - Player and monster movement, attacks and every JSON move cost keep their current meaning and their current real-time pace.
+   - Concretely: `world_clock` keeps ticking at the baseline rate; today's S = 1 path becomes the permanent action rate.
+2. **World time** advances by `S_w` game seconds per action second (`S_w = 86400 / real seconds per day`).
+   - The scheduler accumulates fractional world time and advances `calendar::turn` by the whole world seconds that are due, so it may advance several world seconds per action second.
+   - At `S_w = 1` this collapses to exactly the current P1-1 behaviour.
+3. **Systems sort themselves by how they measure time.**
+   - **Already driven by calendar timestamps, so they follow world time automatically once the calendar advances by `S_w`:**
+     - item rot (computed lazily from `calendar::turn` differences)
+     - timed events
+     - day/night and sun position
+     - weather (`nextweather` time points)
+     - temperature
+     - body upkeep that already accepts an interval: `Character::update_body( from, to )` catches up over several turns, which the co-op reference project also relied on
+     - sleep and fatigue recovery, which run through `update_body`
+   - **Driven by "one call per turn", so they stay on action time unless deliberately moved:** monster and NPC AI turns, vehicle movement, field spread and decay, effect durations decremented in `process_effects()`, and per-turn `once_every()` checks.
+     - Each needs an **explicit classification**: action-paced (combat-relevant: stun, bleed tick, fire spread while you fight it) or world-paced (disease progression, slow healing).
+     - This classification is the main design work. It mirrors the avatar call-site classification already planned in Phase 0 §3.
+   - **Long activities** progress by moves spent (crafting, construction, reading). To follow world time, they receive world-time credit: each action second spent in such an activity counts as `S_w` seconds of activity progress.
+     - This is a **single global factor tied to the world-time scale**, the same for every player and every activity of the class. It is **not** a per-player activity speed multiplier, so it is consistent with decision Q1.
+     - Which activities count as "long-duration" needs a classification. Possibly a flag on `player_activities.json` entries, which would add data **without removing or editing existing content**.
+4. **Shared fast-forward** stays a separate multiplier `F` on top of both rates. During fast-forward, action time and world time both speed up, as today.
+5. **What does not change:** move costs, speed, the debt and cap rules, the tick loop, per-tick move accrual, the intent and keyboard path, and the overrun, catch-up and slip handling.
+
+### 4.3 Open points to settle when this is scheduled
+
+- The per-system classification list (action-paced vs world-paced) for every per-turn system and effect, and the owner's approval of it.
+- **Edge cases:**
+  - Combat while world time runs fast: a 30-second fight lasts 12 world minutes at 1 h/day, so hunger and fatigue during combat follow world time.
+  - Activity interruption mid-way.
+  - Activities that are partly interactive.
+- Whether NPC and monster **world-level** behaviour, such as overmap travel, hordes and mongroup migration, follows world time. Probably yes, because it is calendar- or `once_every`-driven at overmap scale.
+- **This should be its own measured step.** It touches calendar advancement, the core of `do_turn()`, and must not be folded silently into another prototype.
+
+## 5. Approved follow-up experiment: per-tick monster and NPC processing
+
+The owner approved this as a **separate, measured experiment**. It is **not part of P1-1** and has not been started.
+
+- **Compare:**
+  - (1) current: monsters and NPCs processed once per game turn
+  - (2) experimental: moves accrued and actions executed per tick, spreading the world phase across ticks
+- **Measure** at 1:1, 5 h/day and especially 1 h/day, with 1, 4 and (where applicable) 8 simulated players:
+  - CPU time
+  - tick-budget overruns
+  - worst-case spikes
+  - tick lateness
+  - **behavioural, ordering and determinism differences**: same seed, compare monster positions, attacks, kills and player damage over N turns between the two models
+- (2) runs behind its own off-by-default option, so (1) stays the default and SP behaviour is unchanged.
