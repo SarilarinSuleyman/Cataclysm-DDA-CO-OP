@@ -18,7 +18,7 @@ Branch `proto/p1-2-multiplayer-simulation`, based on `336baa6` (P1-1 plus the 4-
 | Per-tick monster/NPC experiment | **Measured: do not adopt as is.** It costs 2.2× (monsters) to 4.9× (NPCs) more CPU, because waiting creatures re-plan on every tick, and it changes outcomes (§5). The per-turn model stays the default. The option stays off. |
 | Action/world-time separation (Q7) | **P1-1's clock supports it structurally. P1-2 implemented it only in the benchmark** (action pace 1:1 plus S−1 "world-only turns" per action turn). Game code is unchanged for it. Main blocker: `calendar::once_every()` (§6). |
 | Independent player areas | **Not implemented (assessment only).** Blockers are ranked in §8. The group-centred bubble (Q4) is also not implemented. |
-| Upstream regressions | See §7. One failure caused by this branch (test hygiene in the new test) was found and fixed. The remaining failures are the known stock, order-dependent set. |
+| Upstream regressions | **Measured: none.** Final full suite: 4 of 2,279 test cases fail, the same order-dependent set that fails on stock upstream and on P1-1. One failure caused by this branch (test hygiene in the new test) was found by the gate and fixed (§7). |
 
 ## 2. Design
 
@@ -291,7 +291,20 @@ P1-0 harness on this branch with every co-op option off, one run of 600 turns:
 
 **Full upstream suite (final gate, sequential, all co-op options off):**
 
-REGRESSION_PLACEHOLDER
+| Run | Test cases | Failed | Failing tests |
+|---|---|---|---|
+| Stock upstream (P1-0 gate) | — | 6 | `crafting_skill_gain`, `proficiency_gain_short_crafts`, `memorials`, `available_reloadables`, `monster_speed_description`, `achievements_tracker` |
+| P1-1 gate | — | 4 | `memorials`, `available_reloadables`, `monster_speed_description`, `achievements_tracker` |
+| P1-2, first run (`942fd09`) | 2,279 | 5 | the 4 above **plus `character_should_lose_moves_when_opening_or_closing_doors_or_windows`** |
+| **P1-2, final run (`a4dabd3`)** | **2,279** | **4** | `memorials`, `available_reloadables`, `monster_speed_description`, `achievements_tracker` (2,275 passed; 34,168,141 of 34,168,148 assertions) |
+
+- **The extra failure in the first run was caused by this branch, and it is fixed.**
+  - The new `coop_per_tick_creatures_keep_monster_speed` test left 20 zombies, `SAFE_MODE_STOP` and a cached visible-monster list behind.
+  - The later gates test's `avatar_action::move()` then refused to move ("Spotted 20 zombies … safe mode is on").
+  - Reproduced by running `[coop_players]` before the gates test; the gates test passes alone.
+  - Fix: the test fixture now clears creatures, restores safe mode and refreshes monster info.
+- The 4 remaining failures fail on stock upstream too, depend on test order and the random seed, and pass alone. The two crafting tests from the stock list did not fail in these runs (each full run uses a different random seed). None of them is hidden or suppressed.
+- Duration: 23 min 42 s. The suite ran alone.
 
 ## 8. Separating players, and blockers for multiple active map areas
 
