@@ -15,6 +15,7 @@
 #include "game.h"
 #include "map.h"
 #include "map_helpers.h"
+#include "options_helpers.h"
 #include "player_helpers.h"
 #include "point.h"
 #include "type_id.h"
@@ -332,8 +333,10 @@ TEST_CASE( "coop_clock_solo_fast_forward_while_asleep", "[coop_clock]" )
 
 TEST_CASE( "coop_clock_do_turn_walk_matches_game_time", "[coop_clock]" )
 {
-    // Full game::do_turn() in clock mode with a scripted walker: 40 tiles on
-    // flat ground take 40 game turns (+-1), and game time follows the clock.
+    // Full game::do_turn() in clock mode with a scripted walker: 40 steps on
+    // flat ground take their action-point cost in game turns, and game time
+    // follows the clock. The walker alternates east/west so the avatar ends
+    // where it started: later tests depend on the avatar's position.
     clear_avatar();
     clear_map();
     avatar &u = get_avatar();
@@ -344,6 +347,7 @@ TEST_CASE( "coop_clock_do_turn_walk_matches_game_time", "[coop_clock]" )
     {
         public:
             int steps = 0;
+            int dir = 1;
             int64_t step_cost = 0;
             coop_clock::action_result act( avatar &you ) override {
                 if( steps >= 40 ) {
@@ -351,14 +355,16 @@ TEST_CASE( "coop_clock_do_turn_walk_matches_game_time", "[coop_clock]" )
                 }
                 const tripoint_bub_ms before = you.pos_bub();
                 const int moves_before = you.get_moves();
-                avatar_action::move( you, get_map(), tripoint_rel_ms( 1, 0, 0 ) );
+                avatar_action::move( you, get_map(), tripoint_rel_ms( dir, 0, 0 ) );
                 if( you.pos_bub() != before ) {
                     ++steps;
+                    dir = -dir;
                     step_cost += moves_before - you.get_moves();
                 }
                 return coop_clock::action_result::acted;
             }
     };
+    override_option no_autosave( "AUTOSAVE", "false" );
     walker w;
     scheduler_fixture fx( 24.0, 10 );
     coop_clock::set_intent_provider( &w );
@@ -371,7 +377,7 @@ TEST_CASE( "coop_clock_do_turn_walk_matches_game_time", "[coop_clock]" )
         ++turns;
     }
     CHECK( w.steps == 40 );
-    CHECK( rl_dist( start_pos, u.pos_abs() ) == 40 );
+    CHECK( u.pos_abs() == start_pos );
     const int game_turns = to_turns<int>( calendar::turn - game_start );
     // Expected game time is what the same steps cost in the action-point
     // economy: total move cost of the steps divided by the avatar's speed.

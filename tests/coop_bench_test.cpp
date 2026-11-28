@@ -520,6 +520,14 @@ class bench_intents : public coop_clock::intent_provider
                 return coop_clock::action_result::idle;
             }
             const int before = u.get_moves();
+            const tripoint_bub_ms dest = u.pos_bub() + tripoint_rel_ms( dir, 0, 0 );
+            if( get_creature_tracker().creature_at<npc>( dest ) != nullptr ) {
+                // Bumping an NPC opens a blocking talk/swap menu inside the
+                // action (a P1-3 item). Wait out the turn instead.
+                dir = -dir;
+                u.set_moves( 0 );
+                return coop_clock::action_result::acted;
+            }
             avatar_action::move( u, get_map(), tripoint_rel_ms( dir, 0, 0 ) );
             dir = -dir;
             if( u.get_moves() == before ) {
