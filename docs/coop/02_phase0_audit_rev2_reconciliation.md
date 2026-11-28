@@ -1,0 +1,118 @@
+# Phase 0 Architecture Audit, Revision 2: reconciliation addendum
+
+- **Status:** **APPROVED 2026-11-28.** Q1–Q6 are answered (see §G). Sections C, D and F are updated to match; the superseded wording is kept and marked.
+- **Baseline:** `00_phase0_audit_v1_BASELINE.md`, an unchanged copy of the original audit (SHA-256 `a10d8a91…43d6ad`, identical to the uploaded file).
+- **Rule for this document:** baseline findings, measurements and UNCONFIRMED markers stay valid unless a row below explicitly marks them **SUPERSEDED** or **AMENDED**, with the reason. Nothing in the baseline was edited.
+- **New evidence:** `01_coop_reference_audit.md` (busterbogheart/Cataclysm-DDA-multi @ `3db5100`), plus the decisions you approved on 2026-11-28.
+- **Repositories:**
+  - Development fork: `SarilarinSuleyman/Cataclysm-DDA-CO-OP` at `5ade8a3`, the same commit the baseline audited.
+  - Upstream remote: `CleverRaven/Cataclysm-DDA`, push URL set to `DISABLED`.
+
+---
+
+## A. Decisions now recorded (closes baseline §9 "Decisions needed")
+
+| Baseline item | Decision |
+|---|---|
+| (a) Time-skip model, §4.3 | **Option (b) with stricter rules.** 1 real second = 1 game second. Moves/AP economy preserved. Shared fast-forward only on **explicit consent from all connected players**. Any danger to **any** player stops it immediately. One player's long activity never forces others to wait or fast-forward. |
+| (b) v1 bubble leash | **Accepted for prototypes only.** It is **not** an accepted permanent limitation. Long-term requirement: independent player locations (different buildings, areas and towns). |
+| (c) Co-op project URL | `busterbogheart/Cataclysm-DDA-multi`, now audited. |
+| (d) Fork location | `SarilarinSuleyman/Cataclysm-DDA-CO-OP`. Never push upstream. |
+| Additional | Standalone game, with no Steam or Epic Games Store requirement. EOS stays the preferred online infrastructure, used independently of the store. Do not remove vanilla content or mods to simplify multiplayer. |
+
+## B. Section-by-section reconciliation
+
+| Baseline § | Baseline statement | Rev 2 status | Reason / new text |
+|---|---|---|---|
+| §0 bullet 1 | "Existing CDDA Co-op implementation: not found" | **SUPERSEDED** | Found and audited (see `01_…`). The baseline's search simply missed it. The Miigon/Cataclysmulti note remains historically accurate. |
+| §0 bullet 3 | No measurements yet | **Unchanged** | The co-op project's figures are CLAIMED, not ours: ~58 ms per state serialise; ~1.16 MB uncompressed per broadcast; ~317 ms client tile redraw blocking the loop; 1.58× AP drift under ack lag. Phase 1 must still measure everything itself. |
+| §1 | Coupling table and structural facts | **Unchanged, corroborated** | The co-op project needed 616 hook lines in 57 upstream files to reach 2 players under lockstep. That is independent evidence for the "spine of the program" finding. |
+| §1 "three inseparable systems" | Bubble, blocking UI in logic, time skips | **Unchanged, corroborated** | All three are exactly where the co-op project spends its complexity: leash at 68 tiles; `mp_ui_item_ref_guard` / `peer_modal_hold` / deferred item applies; lockstep fast-forward with lead window. |
+| §2 | Convertible systems | **AMENDED (note)** | Add: running these systems on both host and client causes divergence (CLAIMED instance: corpse revival 33× versus ~3×). They must run **only on the host**. Clients render replicated results. |
+| §3 Avatar singleton | Classify the 1,317 call sites | **Unchanged, strengthened** | The co-op project fixed the same problem one bug at a time (attitude, NPC push, melee view, messages, lighting, helpers). Their fixes become seed cases for the classification. |
+| §3 Reality bubble | "v1: one shared bubble with a leash" | **AMENDED** | Prototypes only. Architecture must not hard-code "one map" in *new* code. See §D. |
+| §4.1 | Keep AP economy, drive it with a clock | **Unchanged; reinforced** | Their AP debt rule (expensive actions go into debt afterwards, no pre-accumulation) and positive-balance clamp are directly relevant to per-tick move accrual. Adopt both as scheduler invariants and test them. |
+| §4.3 | Time-skip options; recommended (b) | **RESOLVED → see §C** | |
+| §4.4 | Headless authoritative simulation; host plays as loopback client | **Unchanged; strengthened** | The co-op project keeps the authoritative loop in the host's UI process. It needed io-thread heartbeats, re-entrant network pumping inside modals, item-reference guards (after two SIGSEGVs) and modal-hold packets. That cost is what §4.4 predicted. The memory cost of two game-data copies is still unmeasured. **Fallback added:** if two processes prove too heavy, use an in-process simulation thread with a strict message boundary. This is riskier because of `g->` globals and must be justified by measurement. |
+| §5 Host authority | Host-authoritative, intents only, no lockstep | **Unchanged; boundary clarified** | Explicitly reject the co-op project's split authority (client-run world copy, client-reported hits, client-owned body/inventory). Clients may *predict* their own movement but never *decide* outcomes. |
+| §5 Bubble v1 | "True independent bubbles not realistic for v1" | **AMENDED** | Still true for **v1**. Reworded: independent areas are a committed long-term requirement. Phase 1 adds a feasibility spike (P1-8) and an architectural guardrail list (§D). |
+| §5 Leash ~60 tiles | | **Corroborated** | The co-op project uses 68 tiles with warnings at 50 and 57, centred on the **host**. Ours should centre on the **group**, so no single player owns the bubble. |
+| §5 Content match | Hash build and mods at join | **Unchanged; strengthened** | The co-op project hit a host crash (CLAIMED) from a mod-only item id. Also enforce match for character *templates* brought into a world. |
+| §6 EOS | Docs findings, UNCONFIRMED items | **Unchanged** | The co-op project has no EOS, NAT or relay work, so it gives no evidence either way. All UNCONFIRMED items stay open and move into P1-7 validation. |
+| §7 8 players | Not claimed until tested | **Unchanged** | The co-op project is capped at 2 and has no load tests, so there is no evidence about 8. |
+| §8 Risks | 1–10 | **AMENDED** | Risk 10 (missing reference) closed. New risks R11–R14 below. |
+| §8 #9 Save | Not transactional | **Unchanged; added detail** | Key player characters by stable player id, not by name (the co-op project uses name). |
+| §9 Order | Phase 1 list | **SUPERSEDED by `03_phase1_plan_rev2.md`** | Reordered after the co-op audit. See that file's rationale section. |
+
+## C. Approved time model: implications
+
+1. **Scheduler.** Wall-clock fixed timestep. Every creature accrues `speed / ticks_per_turn` moves per tick, and per-turn systems run once per game second (baseline §4.1).
+2. **Fast-forward (FF) state machine on the host:**
+   - Any player may *propose* FF. Every connected player must *explicitly accept*; there is no implicit "everyone is passive" rule like the co-op project's.
+   - FF is cancelled by any player's input, a new player joining, a disconnect, or the danger predicate becoming true for **any** player.
+   - The danger predicate is evaluated host-side, per player, using single-player's existing distraction and interruption rules plus a proximity check. The co-op project showed that each side evaluating its own distractions does not reach parity.
+3. **Solo long activities run at 1:1.**
+   - A solo player crafting for 2 game-hours takes 2 real hours unless all players agree to FF.
+   - ~~This follows from the approved rules, but it is a gameplay consequence you have not explicitly ruled on. See unresolved question Q1.~~ **Confirmed by decision Q1 (§G):** this applies to sleep as well. Players may interrupt or leave a long activity wherever CDDA's activity mechanics allow. No personal activity speed multipliers.
+3a. **Single connected player:** may fast-forward freely, without a consent step (decision Q2). The danger stop still applies.
+3b. **Disconnect (decision Q3):**
+   - Shared FF stops immediately, and all consent is reset.
+   - Resuming FF needs unanimous approval from the players connected at that moment.
+   - The disconnected character stays in the world and keeps being simulated by the host. It is not teleported to safety.
+   - A configurable reconnection grace period applies.
+4. **AP invariants to test:**
+   - no move gain beyond speed per turn from latency
+   - debt carries over
+   - an action costing more than one turn of moves still completes at its single-player duration
+
+## D. Architectural guardrails for future multiple active areas
+
+These cost little now and keep independent locations possible later.
+
+1. New multiplayer code never calls `get_map()` / `get_avatar()` directly. It goes through an explicit **area/context handle** (initially a single global area).
+2. Each player record stores an **absolute position plus an area id**. Bubble-relative (`_bub_`) coordinates never cross the network or go into save files.
+3. Per-player observer state is per player, never global: vision, map memory, messages, sounds heard, scent observed.
+4. Simulation scheduling is expressed as "tick area A". v1 has exactly one area, but nothing assumes the area is centred on a specific player.
+5. The danger and FF predicates are per player, then reduced across players. That stays correct when players are in different areas.
+6. The save format tolerates players located far apart (absolute coordinates only).
+7. Every Phase 1 prototype records whether it violated a guardrail and why.
+
+## E. New and changed risks
+
+- **R11 (new): divergent simulation.** Any system run on both host and client will drift. Mitigation: host-only simulation; clients are mirrors; state hashes (baseline §5) from Phase 1 onward.
+- **R12 (new): solo long-activity pacing.** At 1:1, solo crafting, reading and sleeping can take real hours. This may hurt playability. It is a design question (Q1), not an engineering one.
+- **R13 (new): multiple areas.** The long-term requirement conflicts with ~1,597 `get_map()` call sites. Mitigation: guardrails (§D) plus feasibility spike P1-8. Real cost is unknown until measured.
+- **R14 (new): host-in-process modal coupling.** If the two-process plan fails on memory (§4.4 fallback), we inherit the co-op project's class of re-entrancy crashes.
+- **R10 (baseline): missing reference project.** CLOSED.
+
+## F. Questions raised for decision (all answered on 2026-11-28; see §G)
+
+The original wording is kept below as the record of what was asked.
+
+- **Q1. Solo long activities at 1:1.** Is it acceptable that a solo 2-hour craft or 8-hour sleep takes real hours unless everyone agrees to FF? Alternatives, each a design change I will not assume:
+  - (i) accept 1:1
+  - (ii) per-activity progress multipliers for the acting character only, with world time still 1:1
+  - (iii) an "away/AFK" mode where a player's character is safe-parked
+- **Q2. FF consent when only 1 player is connected.** Should a solo connected player be able to FF freely, as in single-player?
+- **Q3. Disconnected players during FF.** Do their characters stay in the world (vulnerable), get removed, or block FF?
+- **Q4. Bubble centre for prototypes.** Group centroid, as I recommend, or host-centred like the co-op project?
+- **Q5. Reuse of co-op project code.** Are you comfortable adapting CC-BY-SA code from busterbogheart's fork with attribution, or should we reuse only ideas? Contacting its author is your call.
+- **Q6. EOS account.** Who will create the Epic Developer Portal organisation, product and sandbox needed for P1-7, and on which account? I cannot do this.
+
+## G. Decisions on Q1–Q6 (made by the project owner, 2026-11-28)
+
+| Q | Decision | Effect on the plan |
+|---|---|---|
+| Q1: solo long activities | **Accept 1:1.** While other players are actively playing, a 2-hour craft takes 2 real hours and an 8-hour sleep takes 8, unless everyone agrees to fast-forward. One player's long activity never forces the rest of the world to wait or fast-forward. Players can interrupt or leave long activities and do other things, wherever CDDA's activity mechanics allow. **No personal activity speed multipliers for now.** | §C.3; P1-6 tests interrupting and resuming; R12 is accepted as a design property |
+| Q2: single connected player | **Free FF without consent** when only one player is connected. | §C.3a; P1-6 state machine has a solo path |
+| Q3: disconnect | The character **stays in the world and keeps being simulated** by the host. **No automatic teleport to safety.** **Configurable reconnection grace period.** Shared FF **stops immediately**. Consent **resets**, and resuming needs unanimous approval from the players connected at that moment. | §C.3b; P1-6 and P1-4 (session lifecycle) |
+| Q4: bubble centre | **Group-centred** prototype bubble. Temporary; must not become a permanent architectural limit. | P1-2; guardrails §D |
+| Q5: co-op code reuse | Adapting useful code is **permitted**, provided its licence, attribution and copyright obligations are respected. Required notices are preserved and every reuse is documented. Licence compatibility is verified before any distribution. **The existing project is not the foundation of our game.** | New ground rule 8 in Phase 1: every reused fragment is logged in `docs/coop/THIRD_PARTY_REUSE.md` |
+| Q6: EOS portal | The **owner creates** the Epic Developer Portal organisation and product. When P1-7 is ready, Claude guides the owner through it step by step. **No other prototype is blocked on this.** | P1-7 deferred; the others proceed |
+
+**Approved execution rules (2026-11-28):**
+- One prototype at a time, starting with P1-0. Stop and report after each one; explicit approval is needed before the next.
+- P1-7 is deferred until the portal exists.
+- P1-8 may be researched independently but must not silently expand implementation scope.
+- Every prototype is isolated, feature-flagged off by default, and must not remove or regress CDDA content.
+- Never push to CleverRaven.
