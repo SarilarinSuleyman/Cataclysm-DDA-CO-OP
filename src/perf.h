@@ -113,6 +113,12 @@ struct cata_timer {
                 timer.print_stats_recursively();
             }
         }
+
+        // Read-only view of the accumulated timer tree, for per-turn sampling by
+        // measurement harnesses (see tests/coop_bench_test.cpp). Does not alter timing.
+        static const timers_map &top_level_timers() {
+            return top_level_timer_map();
+        }
     private:
         timers_map::iterator timer;
         std::chrono::steady_clock::time_point current_start = std::chrono::steady_clock::now();

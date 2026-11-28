@@ -549,7 +549,11 @@ bool game::do_turn()
         new_game = false;
         weather.on_game_start();
     } else {
-        gamemode->per_turn();
+        // gamemode is always set in normal play (start_game/load); it is null only
+        // in harnesses that drive do_turn() directly, such as the co-op benchmark.
+        if( gamemode ) {
+            gamemode->per_turn();
+        }
         calendar::turn += 1_turns;
     }
     //used for dimension swapping
