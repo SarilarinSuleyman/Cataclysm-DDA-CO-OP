@@ -7,7 +7,10 @@
 // The benchmark is HIDDEN ([.] tag) and never runs as part of the normal test
 // suite. Run it explicitly, for example:
 //
-//   COOP_BENCH_TURNS=600 COOP_BENCH_OUT=/tmp/bench ./tests/cata_test "[coop_bench]"
+//   COOP_BENCH_TURNS=600 COOP_BENCH_OUT=/tmp/bench ./tests/cata_test --rng-seed 20261128 "[coop_bench]"
+//
+// Pass a fixed --rng-seed: the test overmap (and so the town_generated fixture)
+// is generated from it before any fixture runs.
 //
 // Environment variables (all optional):
 //   COOP_BENCH_TURNS   measured turns per fixture (default 300)
@@ -55,6 +58,8 @@
 #include "vehicle.h"
 
 static const field_type_str_id field_fd_fire( "fd_fire" );
+
+static const trait_id trait_DEBUG_NODMG( "DEBUG_NODMG" );
 static const vproto_id vehicle_prototype_car( "car" );
 
 namespace
@@ -188,7 +193,8 @@ uint64_t percentile( std::vector<uint64_t> v, double pct )
 
 // Keeps the avatar passive and alive so do_turn() never blocks on input and the
 // run never ends in a death screen. The avatar is equivalent to a player who
-// waits every turn.
+// waits every turn. Survival itself comes from DEBUG_NODMG (see run_fixture);
+// restoring HP here only keeps wound state stable between turns.
 void prepare_avatar_for_turn()
 {
     avatar &u = get_avatar();
@@ -400,6 +406,11 @@ void run_fixture( const bench_config &cfg, const fixture &fx )
     if( !fx.setup( reason ) ) {
         WARN( "coop_bench: fixture " << fx.name << " skipped: " << reason );
         return;
+    }
+    // Monsters still attack (their AI and attack rolls are measured), but the
+    // avatar cannot take damage, so a crowded fixture cannot kill it mid-turn.
+    if( !get_avatar().has_trait( trait_DEBUG_NODMG ) ) {
+        get_avatar().toggle_trait( trait_DEBUG_NODMG );
     }
     const world_counts before = count_world();
     const memory_kb mem_before = read_memory();
