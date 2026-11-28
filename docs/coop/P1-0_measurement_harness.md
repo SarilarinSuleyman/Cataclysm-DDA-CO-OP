@@ -1,6 +1,6 @@
 # P1-0: Measurement harness
 
-- **Status:** implemented on local branch `proto/p1-0-measurement-harness`. Awaiting the owner's review before P1-1.
+- **Status:** implemented and validated on branch `proto/p1-0-measurement-harness` (pushed to the fork; not merged). Awaiting the owner's review before P1-1.
 - **Plan reference:** `03_phase1_plan_rev2.md`, section P1-0.
 
 ## What it does
@@ -174,7 +174,17 @@ Observations (measured; the interpretation is mine):
 
 ### Regression gate
 
-*(Filled in below once the stock-vs-prototype full-suite comparison completes.)*
+The full upstream suite (`./tests/cata_test`, default settings, every non-hidden test) was run on the prototype build and on a **stock binary**. The stock binary was linked from the same objects with only `do_turn.o` replaced by one compiled from the unmodified upstream source. `do_turn.o` is the only game object whose code this branch changes.
+
+| Build | Test cases | Passed | Failed | Wall time |
+|---|---|---|---|---|
+| Prototype (run alone) | 2270 | 2265 | 5 | 23 m 24 s |
+| Stock | 2270 | 2264 | 6 | 25 m 07 s |
+
+- **The same 5 test cases fail on both builds**, at the same assertion locations and counts: `crafting_skill_gain`, `proficiency_gain_short_crafts`, `memorials`, `available_reloadables` and `monster_speed_description`. The stock build has one more: `achievements_tracker`.
+- Run on their own, all 5 **pass on both builds** (12,217 assertions). They fail only inside a full-suite run, which points to order or random-seed dependence in upstream tests.
+- **Conclusion: P1-0 introduces no test regressions.** The failures exist in upstream at `5ade8a3` in this environment. Not investigated further.
+- A second prototype full-suite run, started **in parallel** with the stock run, was killed by the container's memory limit (cgroup OOM, about 8.3 GB RSS for that `cata_test` process). That is an artefact of running two suites at once on a 15 GB container, not a defect of this branch. Run full suites one at a time here.
 
 ## Findings
 
@@ -184,5 +194,5 @@ Observations (measured; the interpretation is mine):
   - This is a concrete instance of the Phase 0 "blocking UI inside simulation code paths" problem, and it is triggered by the **AI**, not by the player. Add it to the P1-3 decide/execute work list: NPC-initiated conversation must become a request to the target player, not a modal.
 - **F2. Upstream content error with random seeds.** One generated town logged `plant furniture has no seed item. furniture: f_planter_seedling … overmap terrain: s_library_2_west` (`src/map_contextual.cpp:1564`), which the test harness treats as a failure. It is not caused by this branch, and it did not occur with seed 20261128. Not investigated further. It could be reported upstream.
 - **F3. Magiclysm run logged 3 upstream consistency errors:** `game:monmove: zombie can't move to its location! (53:100:0), grass` and `futile fighter can't move to its location! (46:74:2), floor` (`src/do_turn.cpp:348`). They did not occur in the vanilla runs. The cause is not determined; it could be the fixture's placement or a mod issue. Open item.
-- **F4. Full upstream suite has failures that depend on order or randomness.** See the regression gate section.
+- **F4. The upstream suite has 5–6 failing test cases in a full run at `5ade8a3`.** They pass on their own and fail identically with and without this branch; see the regression gate. A full `cata_test` run can also exceed 8 GB RSS.
 - **F5. Determinism needs a fixed `--rng-seed`** (see Design decisions).
