@@ -171,7 +171,7 @@
 | `[coop_p14]`, seeds 20261129, 7, 99 | all passed: 220 assertions in 9 test cases (each seed) |
 | TCP and process tests repeated 5 times (seeds 1–5) | all passed |
 | `[coop_p14],[coop_p13],[coop_players],[coop_clock]` in one process | all passed: 1,717 assertions in 24 test cases (P1-1 7, P1-2 2, P1-3 6, P1-4 9) |
-| Full upstream suite, seed 20261130 | FULL_SUITE_P14 |
+| Full upstream suite, seed 20261130 (`./tests/cata_test --rng-seed 20261130`) | **2,294 test cases: 2,290 passed, 4 failed** (34,119,266 of 34,119,273 assertions; 28 min 50 s). 2,294 = P1-3's 2,285 + the 9 new P1-4 cases. The 4 failures are the known order- and seed-dependent upstream ones: `memorials`, `available_reloadables`, `monster_speed_description`, `achievements_tracker` (same list as the P1-1 to P1-3 gates). **No new failure.** |
 
 ---
 
