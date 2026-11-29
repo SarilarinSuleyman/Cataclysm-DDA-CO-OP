@@ -11,6 +11,13 @@ was published. Playing two game windows by hand was NOT part of the automatic
 tests; that is what this package is for.
 
 
+First start: the game builds its data cache (data\cache) once, so the first
+load takes longer. If you used an earlier copy of this package that showed
+many "Stale game data detected ... load_flexbuffer_if_not_stale" errors,
+delete its data\cache folder (or use this new package): that earlier package
+wrongly contained a cache made on the build machine.
+
+
 1. Quick network check (1 minute, optional)
 -------------------------------------------
 Double-click Run-Network-Selftest.bat. It must end with "RESULT: all checks

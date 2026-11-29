@@ -159,7 +159,13 @@ jobs:
         if ($p.ExitCode -ne 0) { exit 1 }
         $s = Start-Process -FilePath .\coop-package\coop_net_selftest.exe -WorkingDirectory coop-package -PassThru -Wait -NoNewWindow
         if ($s.ExitCode -ne 0) { exit 1 }
-        "PASSED  packaged cataclysm-tiles.exe and coop_net_selftest.exe start from the package folder" | Out-File -Append -Encoding ascii coop-test-summary.txt
+        # The package must not contain generated caches (see package.ps1).
+        $fb = @(Get-ChildItem coop-package -Recurse -Filter '*.fb' -File)
+        if ($fb.Count -gt 0 -or (Test-Path coop-package\data\cache) -or (Test-Path coop-package\cache)) {
+          Write-Output "Generated cache files found in the package: $($fb.Count)"
+          exit 1
+        }
+        "PASSED  packaged cataclysm-tiles.exe and coop_net_selftest.exe start from the package folder; no generated data caches shipped" | Out-File -Append -Encoding ascii coop-test-summary.txt
         Copy-Item coop-test-summary.txt coop-package\TESTS-PASSED.txt
         Get-Content coop-test-summary.txt
 

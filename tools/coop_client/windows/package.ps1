@@ -39,6 +39,24 @@ Write-Output ("Runtime DLLs staged: " + (($staged.Keys | Sort-Object) -join ', '
 foreach ($extra in @('data', 'gfx')) {
     Copy-Item -Recurse $extra $Out
 }
+# Never ship generated JSON caches. The game writes Flexbuffer caches to
+# data\cache (and cache\ at the root) named after each source file's
+# modification time in milliseconds; running the tests before packaging
+# creates them. After download and extraction the JSON files get other
+# modification times (ZIP keeps 2-second local times, extractors set their
+# own), so every cached entry would be "stale" and the game reports each one
+# from load_flexbuffer_if_not_stale. Without them the game builds a fresh,
+# correct cache on the first start.
+foreach ($generated in @((Join-Path $Out 'data\cache'), (Join-Path $Out 'cache'))) {
+    if (Test-Path $generated) {
+        Remove-Item -Recurse -Force $generated
+        Write-Output "Removed generated cache folder from the package: $generated"
+    }
+}
+$leftover = @(Get-ChildItem $Out -Recurse -Filter '*.fb' -File)
+if ($leftover.Count -gt 0) {
+    throw ("Generated .fb cache files in the package: " + (($leftover | Select-Object -First 5 | ForEach-Object FullName) -join ', '))
+}
 foreach ($extra in @('LICENSE.txt', 'LICENSE-OFL-Terminus-Font.txt', 'README.md')) {
     if (Test-Path $extra) { Copy-Item $extra $Out }
 }
