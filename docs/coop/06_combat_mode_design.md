@@ -381,3 +381,23 @@
 - **Related open point:** when **no** player needs to submit (everyone is in debt, asleep or in an activity), rounds resolve as fast as the host computes them, which is vanilla turn-based behaviour (e.g. a sleeping player).
   - Proposed: keep vanilla behaviour, so there is **no** real-time floor per round.
   - Alternative: a minimum round time, for example so remote clients render a consistent pace.
+
+## 12. Decision Q14 (owner, 2026-11-29): combat-related items
+
+1. **Driver timeout (approved in principle):**
+   - Explicitly waiting drivers keep vanilla behaviour.
+   - Drivers who time out in combat get a **controlled braking action**.
+   - Disconnected drivers never leave vehicles moving uncontrollably.
+   - **Cruise control must be fixed for players 2–4.**
+   - **The 4 mph step is not final.** Measured in `07` §5: 4 mph per round is **insufficient**, slower than coasting. **Recommended for approval:** full controlled braking (cruise target 0) with a **low-traction exception** (thick ice or skidding: coast, do not brake, because braking there starts skids).
+2. **Fast-forward** (shared with `04`):
+   - A player's personal "ignore this distraction" setting never suppresses an emergency.
+   - **After any emergency interruption, every player's consent resets**; everyone must consent again.
+   - No blanket HP threshold. The interruption rules are rebuilt on vanilla critical-injury, health and wake-up rules (`07` §6).
+3. **Manual combat (approved):**
+   - A threat appearing during manually started combat leaves it **manual**.
+   - Manual combat never ends automatically.
+   - The 50-round grace period applies **only** to automatically started combat and is **configurable**. *(Resolves §11 item 2's open points.)*
+4. **Round pacing (approved):**
+   - A round resolves **immediately** once all required submissions and simulation processing are complete.
+   - There is **no artificial minimum round duration**. The submission timeout is only a fallback for players who have not submitted; it never slows a round where everyone has finished. *(Resolves §11.1's open point: vanilla behaviour kept.)*

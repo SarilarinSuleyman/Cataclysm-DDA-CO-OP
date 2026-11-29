@@ -253,3 +253,18 @@ Full record, review and open points: `06_combat_mode_design.md`.
   - The driver timeout is pending the audit (`07` §1).
   - The fast-forward interruption classification and the remaining world-time audits are delivered in `07`/`07a`/`07b` for review.
 - **New finding (`07` §1.1):** vanilla cruise control works only for the avatar (`player_is_driving_this_veh` checks `get_player_character()`). Vehicles driven by players 2–4 coast to a stop. This is a co-op correctness issue, added to the combat-mode prototype's open items.
+- **Decision Q14 (owner, 2026-11-29; `06` §12, `04` §6.10, `07` §5–§8):**
+  - **Driver timeout:** controlled braking in principle; cruise control for players 2–4 is required. The 4 mph step was measured as **insufficient**; full braking with a low-traction exception awaits approval.
+  - **Fast-forward:** emergencies ignore personal settings; all consents reset; rules on a vanilla basis (no blanket HP threshold).
+  - **Fire catch-up:** burn-out only by world time (a documented departure from vanilla).
+  - **Clouds:** action, with unloaded decay by action time.
+  - **Effects:** initial classification for venom, drugs, painkillers and healing; dual-use effects inspected (per-application clock recommended).
+  - **NPC social timers:** world.
+  - **Mods and EOCs:** reviewed individually by purpose; unreviewed entries are provisionally action and clearly marked.
+  - **Short tactical devices:** action.
+  - **Manual combat:** stays manual and never auto-exits; the grace period is configurable.
+  - **Rounds:** resolve immediately, with no minimum duration.
+- **Findings (`07` §5–§6):**
+  - Braking on thick ice starts skids (vanilla `thrust()`).
+  - Vanilla bleeding never wakes or interrupts (it drains blood volume, not HP), so the bleed stop is a co-op addition.
+  - Vanilla distraction toggles are global UI settings, and the pain distraction is avatar-only.

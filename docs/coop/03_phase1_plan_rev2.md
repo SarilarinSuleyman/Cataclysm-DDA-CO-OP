@@ -248,7 +248,17 @@
   - cruise control for npc-backed drivers (`07` §1.1)
   - manual-combat edge cases (`06` §11 item 2)
   - the round-pace floor (`06` §11.1)
-- **Fast-forward interruptions** (P1-6 and this step): classification in `07` §2, awaiting approval.
+- ~~**Fast-forward interruptions** (P1-6 and this step): classification in `07` §2, awaiting approval.~~
+- **Q14 (`06` §12, `07` §5–§8):**
+  - Round pacing (immediate, no minimum) and manual-combat rules (never auto-exit; configurable grace for automatic combat) are decided.
+  - The driver timeout is approved in principle; the braking strength is measured (4 mph insufficient). **Full braking with a low-traction exception awaits approval**, and further tests (curves, obstacles, trailers, boats, damaged brakes, other surfaces, several seeds) belong in this prototype.
+  - **Cruise control for players 2–4 is a required fix** in this step.
+  - The fast-forward emergency rules are rebuilt on a vanilla basis (`07` §6); the bleed and pain thresholds are open.
+- **Clock-separation step inputs added by Q14:**
+  - fire burn-out catch-up (tested separately)
+  - action-time decay for tactical clouds, including unloaded areas
+  - per-application effect clock (if approved, `07` §7.2)
+  - provisional action default for unreviewed mod effects and EOCs, with the reviews continuing in parallel
 
 ## P1-4: Transport abstraction, headless simulation process, bot clients
 

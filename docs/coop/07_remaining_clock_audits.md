@@ -1,6 +1,9 @@
 # Remaining audits: driver timeout, fast-forward interruptions, world-time items (decision Q13)
 
-- **Status:** audit for the owner's decision Q13 (2026-11-29). Planning only; **no source code changed**.
+- **Status:**
+  - Audit for the owner's decision Q13 (2026-11-29), with follow-up audits for **Q14** (§5–§8).
+  - Planning only; **no source code or game data changed**.
+  - The braking measurement in §5 used a throwaway test built **outside the repository** (scratchpad), linked against the existing build.
 - **Source:** upstream `5ade8a3`.
 - **Decisions Q13 #1–#4** are recorded in `06` §11.
 - **This document covers:**
@@ -204,3 +207,247 @@ Each item has five parts: vanilla behaviour, proposed clock, why, consequences, 
 7. Mod effects: review order and the default for unreviewed effects (§3.5).
 8. EOCs: review list and default (§3.6).
 9. Short tactical countdown devices (§3.7).
+
+---
+
+## 5. Braking test for timed-out drivers (Q14 #1)
+
+**Method:**
+- A throwaway test (not in the repository) was linked against the current build.
+- Each vehicle is spawned undamaged with full fuel on a clear map, in vanilla control mode (`IN_CONTROL_OVERRIDE`, i.e. avatar-equivalent cruise control), at the start speed.
+- Each **round is one game turn**: the strategy's input, then `map::vehmove()` and `vehicle::idle()`.
+- Distance is measured in tiles, and the vehicle is moved back each turn so it stays on the map.
+- Pavement and thick ice; seed `20261129`.
+- **Strategies:**
+  - vanilla **wait** (keep the cruise target)
+  - **coast** (no control; what a player 2–4 or an incapacitated driver gets today)
+  - **one brake step per round** of 4, 8 or 16 mph (`cruise_thrust( −step )`)
+  - **full brake** (cruise target set to 0 once; vanilla `thrust()` then brakes with the vehicle's real brakes every turn)
+- `+` = not stopped within the limit.
+- The bicycle has no rider (muscle engine), so it does not move.
+
+### 5.1 Pavement
+
+| vehicle | start mph | vanilla wait: tiles in 30 rounds | coast (no control): rounds / tiles | **4 mph step**: rounds / tiles / skid | 8 mph step: rounds / tiles | 16 mph step: rounds / tiles | full brake (target 0): rounds / tiles / skid / max decel mph per round |
+|---|---|---|---|---|---|---|---|
+| bicycle | 10 | 0 | 2 / 0 | 1 / 0 / - | 1 / 0 | 1 / 0 | 1 / 0 / - / 10 |
+| bicycle | 14 | 0 | 2 / 0 | 1 / 0 / - | 1 / 0 | 1 / 0 | 1 / 0 / - / 14.31 |
+| scooter | 10 | 74 | 2 / 0 | 2 / 0 / - | 1 / 0 | 1 / 0 | 1 / 0 / - / 10 |
+| scooter | 30 | 224 | 8 / 15 | 7 / 19 / - | 3 / 4 | 1 / 0 | 1 / 0 / - / 30 |
+| scooter | 40 | 301 | 8 / 21 | 11 / 53 / - | 6 / 28 | 3 / 10 | 1 / 0 / - / 40.28 |
+| motorcycle | 10 | 74 | 2 / 0 | 2 / 0 / - | 1 / 0 | 1 / 0 | 1 / 0 / - / 10 |
+| motorcycle | 30 | 224 | 10 / 21 | 7 / 19 / - | 3 / 4 | 1 / 0 | 1 / 0 / - / 30 |
+| motorcycle | 60 | 449 | 13 / 67 | 15 / 103 / - | 7 / 40 | 3 / 10 | 1 / 0 / - / 60 |
+| motorcycle | 72 | 539 | 9 / 52 | 19 / 169 / - | 10 / 88 | 5 / 38 | 2 / 1 / - / 63.06 |
+| car | 10 | 74 | 9 / 7 | 2 / 0 / - | 1 / 0 | 1 / 0 | 1 / 0 / - / 10 |
+| car | 30 | 224 | 11 / 35 | 7 / 19 / - | 3 / 4 | 1 / 0 | 1 / 0 / - / 30 |
+| car | 60 | 448 | 13 / 85 | 15 / 103 / - | 7 / 40 | 3 / 10 | 2 / 4 / - / 36.42 |
+| car | 100 | 745 | 19 / 170 | 25 / 297 / - | 13 / 153 | 6 / 58 | 4 / 25 / - / 35.61 |
+| car_sports | 10 | 74 | 8 / 5 | 2 / 0 / - | 1 / 0 | 1 / 0 | 1 / 0 / - / 10 |
+| car_sports | 30 | 223 | 9 / 24 | 7 / 18 / - | 3 / 3 | 1 / 0 | 1 / 0 / - / 30 |
+| car_sports | 60 | 448 | 16 / 106 | 15 / 102 / - | 7 / 39 | 3 / 9 | 1 / 0 / - / 60 |
+| car_sports | 100 | 747 | 22 / 206 | 25 / 297 / - | 12 / 129 | 6 / 57 | 2 / 9 / - / 55.87 |
+| suv | 10 | 74 | 11 / 9 | 2 / 0 / - | 1 / 0 | 1 / 0 | 1 / 0 / - / 10 |
+| suv | 30 | 223 | 8 / 20 | 7 / 18 / - | 3 / 3 | 1 / 0 | 1 / 0 / - / 30 |
+| suv | 60 | 448 | 14 / 89 | 15 / 102 / - | 7 / 39 | 3 / 9 | 2 / 3 / - / 38.42 |
+| suv | 100 | 746 | 29 / 214 | 25 / 297 / - | 12 / 129 | 6 / 57 | 3 / 21 / - / 37.08 |
+| humvee | 10 | 74 | 23 / 26 | 2 / 0 / - | 1 / 0 | 1 / 0 | 1 / 0 / - / 10 |
+| humvee | 30 | 223 | 16 / 59 | 7 / 18 / - | 3 / 3 | 1 / 0 | 1 / 0 / - / 30 |
+| humvee | 60 | 447 | 19 / 120 | 15 / 102 / - | 7 / 39 | 3 / 9 | 3 / 6 / - / 28.61 |
+| humvee | 100 | 745 | 35 / 394 | 25 / 297 / - | 12 / 129 | 6 / 57 | 4 / 32 / - / 29.01 |
+| ambulance | 10 | 74 | 16 / 20 | 2 / 0 / - | 1 / 0 | 1 / 0 | 1 / 0 / - / 10 |
+| ambulance | 30 | 222 | 17 / 54 | 7 / 17 / - | 3 / 3 | 1 / 0 | 1 / 0 / - / 30 |
+| ambulance | 60 | 447 | 18 / 104 | 15 / 101 / - | 7 / 38 | 3 / 8 | 2 / 2 / - / 37.82 |
+| ambulance | 98 | 735 | 28 / 261 | 25 / 296 / - | 13 / 152 | 6 / 56 | 3 / 20 / - / 36.3 |
+| flatbed_truck | 10 | 77 | 41 / 54 | 2 / 0 / - | 1 / 0 | 1 / 0 | 1 / 0 / - / 10 |
+| flatbed_truck | 30 | 218 | 23 / 75 | 7 / 16 / - | 3 / 5 | 2 / 0 | 2 / 0 / - / 26.39 |
+| flatbed_truck | 60 | 442 | 35 / 173 | 15 / 98 / - | 7 / 35 | 3 / 6 | 3 / 4 / - / 26.01 |
+| flatbed_truck | 95 | 706 | 35 / 378 | 24 / 269 / - | 12 / 125 | 6 / 53 | 5 / 29 / - / 26.73 |
+| schoolbus | 10 | 75 | 19 / 20 | 2 / 0 / - | 1 / 0 | 1 / 0 | 1 / 0 / - / 10 |
+| schoolbus | 30 | 221 | 17 / 57 | 7 / 16 / - | 3 / 3 | 2 / 0 | 2 / 0 / - / 27.31 |
+| schoolbus | 60 | 444 | 21 / 136 | 15 / 100 / - | 7 / 37 | 3 / 8 | 3 / 6 / - / 26.67 |
+| schoolbus | 95 | 702 | 39 / 394 | 24 / 271 / - | 12 / 127 | 6 / 55 | 4 / 29 / - / 27.43 |
+| semi_truck | 10 | 76 | 11 / 12 | 2 / 0 / - | 1 / 0 | 1 / 0 | 1 / 0 / - / 10 |
+| semi_truck | 30 | 220 | 15 / 54 | 7 / 16 / - | 3 / 4 | 1 / 0 | 1 / 0 / - / 30 |
+| semi_truck | 60 | 444 | 22 / 146 | 15 / 99 / - | 7 / 36 | 3 / 6 | 3 / 3 / - / 29.08 |
+| semi_truck | 100 | 741 | 30 / 327 | 25 / 294 / - | 12 / 126 | 6 / 54 | 4 / 29 / - / 29.49 |
+| apc | 10 | 76 | 14 / 15 | 2 / 0 / - | 1 / 0 | 1 / 0 | 1 / 0 / - / 10 |
+| apc | 30 | 226 | 11 / 32 | 7 / 21 / - | 3 / 6 | 2 / 0 | 2 / 0 / - / 28.38 |
+| apc | 60 | 449 | 20 / 139 | 15 / 105 / - | 7 / 42 | 3 / 13 | 3 / 11 / - / 27.56 |
+| apc | 72 | 541 | 23 / 169 | 19 / 171 / - | 10 / 90 | 5 / 40 | 3 / 18 / - / 27.97 |
+| tractor_plow | 10 | 74 | 12 / 9 | 2 / 0 / - | 1 / 0 | 1 / 0 | 1 / 0 / - / 10 |
+| tractor_plow | 30 | 224 | 19 / 69 | 7 / 19 / - | 3 / 4 | 1 / 0 | 1 / 0 / - / 30 |
+| tractor_plow | 60 | 449 | 32 / 195 | 15 / 103 / - | 7 / 40 | 3 / 10 | 2 / 2 / - / 44.66 |
+| tractor_plow | 100 | 748 | 50 / 347 | 25 / 298 / - | 12 / 130 | 6 / 58 | 3 / 17 / - / 41.8 |
+
+### 5.2 Thick ice (`t_ice_sh_thick`)
+
+| vehicle | start mph | vanilla wait: tiles in 30 rounds | coast (no control): rounds / tiles | **4 mph step**: rounds / tiles / skid | 8 mph step: rounds / tiles | 16 mph step: rounds / tiles | full brake (target 0): rounds / tiles / skid / max decel mph per round |
+|---|---|---|---|---|---|---|---|
+| bicycle | 10 | 0 | 2 / 0 | 2 / 0 / - | 2 / 0 | 2 / 1 | 2 / 0 / - / 9.26 |
+| bicycle | 14 | 0 | 2 / 0 | 2 / 0 / - | 2 / 1 | 2 / 0 | 2 / 0 / - / 11.99 |
+| scooter | 10 | 35 | 2 / 0 | 2 / 0 / SKID | 1 / 0 | 2 / 0 | 1 / 0 / - / 10 |
+| scooter | 30 | 35 | 18 / 33 | 4 / 6 / SKID | 5 / 7 | 4 / 7 | 4 / 6 / SKID / 12.65 |
+| scooter | 40 | 36 | 10 / 20 | 4 / 9 / SKID | 5 / 9 | 5 / 9 | 5 / 9 / SKID / 17.73 |
+| motorcycle | 10 | 39 | 2 / 0 | 2 / 0 / - | 1 / 0 | 1 / 0 | 2 / 0 / SKID / 7.55 |
+| motorcycle | 30 | 40 | 10 / 28 | 4 / 7 / SKID | 4 / 7 | 4 / 7 | 4 / 7 / SKID / 10.61 |
+| motorcycle | 60 | 50 | 7 / 34 | 6 / 28 / SKID | 7 / 28 | 6 / 24 | 9 / 37 / SKID / 17.68 |
+| motorcycle | 72 | 60 | 14 / 65 | 8 / 35 / SKID | 6 / 32 | 7 / 33 | 32 / 76 / SKID / 21.37 |
+| car | 10 | 26 | 32 / 20 | 3 / 2 / SKID | 1 / 0 | 3 / 2 | 1 / 0 / - / 10 |
+| car | 30 | 22 | 9 / 24 | 6 / 17 / SKID | 7 / 17 | 6 / 17 | 7 / 17 / SKID / 5.87 |
+| car | 60 | 101 | 17 / 110 | 11 / 60 / SKID | 13 / 67 | 13 / 70 | 11 / 61 / SKID / 8.07 |
+| car | 96 | 245 | 18 / 170 | 19 / 180 / SKID | 17 / 147 | 17 / 154 | 19 / 167 / SKID / 11.64 |
+| car_sports | 10 | 36 | 7 / 6 | 2 / 0 / - | 1 / 0 | 1 / 0 | 3 / 2 / SKID / 4.67 |
+| car_sports | 30 | 65 | 9 / 29 | 7 / 20 / SKID | 7 / 18 | 7 / 17 | 6 / 17 / SKID / 5.88 |
+| car_sports | 60 | 93 | 12 / 73 | 13 / 84 / SKID | 15 / 82 | 11 / 61 | 16 / 90 / SKID / 8.31 |
+| car_sports | 100 | 211 | 24 / 268 | 19 / 190 / SKID | 19 / 177 | 21 / 154 | 26 / 252 / SKID / 10.87 |
+| suv | 10 | 24 | 8 / 5 | 2 / 0 / - | 1 / 0 | 3 / 2 | 3 / 2 / SKID / 4.68 |
+| suv | 30 | 35 | 11 / 35 | 7 / 18 / SKID | 7 / 18 | 8 / 20 | 6 / 17 / SKID / 5.89 |
+| suv | 60 | 84 | 17 / 121 | 13 / 67 / SKID | 11 / 62 | 12 / 79 | 11 / 64 / SKID / 7.94 |
+| suv | 100 | 278 | 16 / 144 | 20 / 208 / SKID | 16 / 151 | 24 / 266 | 17 / 171 / SKID / 11.08 |
+| humvee | 10 | 33 | 23 / 28 | 3 / 0 / SKID | 2 / 0 | 4 / 3 | 4 / 3 / SKID / 2.8 |
+| humvee | 30 | 38 | 28 / 83 | 11 / 31 / SKID | 13 / 36 | 11 / 32 | 15 / 39 / SKID / 3.51 |
+| humvee | 60 | 198 | 37 / 257 | 19 / 119 / SKID | 21 / 138 | 24 / 170 | 22 / 138 / SKID / 4.71 |
+| humvee | 100 | 269 | 41 / 403 | 48 / 399 / SKID | 36 / 333 | 25 / 254 | 36 / 369 / SKID / 6.36 |
+| ambulance | 10 | 43 | 13 / 16 | 2 / 0 / - | 4 / 4 | 1 / 0 | 1 / 0 / - / 10 |
+| ambulance | 30 | 39 | 16 / 55 | 12 / 38 / SKID | 11 / 31 | 11 / 32 | 18 / 43 / SKID / 3.67 |
+| ambulance | 60 | 141 | 20 / 128 | 30 / 155 / SKID | 20 / 118 | 32 / 175 | 25 / 154 / SKID / 5.68 |
+| ambulance | 100 | 249 | 24 / 204 | 48 / 327 / SKID | 25 / 211 | 28 / 252 | 26 / 252 / SKID / 9.06 |
+| flatbed_truck | 10 | 8 | 18 / 25 | 2 / 0 / - | 4 / 7 | 2 / 0 | 4 / 7 / SKID / 2.68 |
+| flatbed_truck | 30 | 33 | 23 / 84 | 11 / 33 / SKID | 11 / 33 | 13 / 35 | 12 / 35 / SKID / 3.35 |
+| flatbed_truck | 60 | 150 | 20 / 128 | 37 / 197 / SKID | 40 / 190 | 20 / 122 | 26 / 182 / SKID / 4.4 |
+| flatbed_truck | 95 | 272 | 37 / 368 | 33 / 317 / SKID | 35 / 355 | 31 / 295 | 37 / 387 / SKID / 5.75 |
+| schoolbus | 10 | 26 | 19 / 26 | 2 / 0 / - | 2 / 0 | 2 / 0 | 2 / 0 / - / 8.25 |
+| schoolbus | 30 | 37 | 22 / 82 | 14 / 37 / SKID | 11 / 32 | 11 / 33 | 11 / 32 / SKID / 3.6 |
+| schoolbus | 60 | 130 | 26 / 176 | 25 / 163 / SKID | 27 / 171 | 18 / 110 | 25 / 169 / SKID / 4.77 |
+| schoolbus | 95 | 286 | 34 / 313 | 34 / 355 / SKID | 28 / 279 | 32 / 257 | 31 / 295 / SKID / 6.27 |
+| semi_truck | 10 | 44 | 24 / 27 | 2 / 0 / - | 2 / 0 | 4 / 6 | 2 / 0 / - / 8.83 |
+| semi_truck | 30 | 33 | 16 / 58 | 10 / 31 / SKID | 10 / 30 | 10 / 30 | 10 / 29 / SKID / 3.85 |
+| semi_truck | 60 | 160 | 29 / 203 | 32 / 147 / SKID | 24 / 154 | 20 / 122 | 21 / 125 / SKID / 5.17 |
+| semi_truck | 100 | 306 | 32 / 367 | 34 / 281 / SKID | 32 / 259 | 43 / 393 | 33 / 255 / SKID / 7.19 |
+| apc | 10 | 23 | 28 / 34 | 4 / 2 / SKID | 4 / 2 | 2 / 0 | 2 / 0 / - / 8.69 |
+| apc | 30 | 35 | 34 / 118 | 19 / 39 / SKID | 10 / 28 | 10 / 27 | 10 / 27 / SKID / 3.97 |
+| apc | 60 | 112 | 18 / 119 | 16 / 97 / SKID | 18 / 109 | 31 / 124 | 20 / 135 / SKID / 5.46 |
+| apc | 74 | 225 | 34 / 266 | 25 / 182 / SKID | 19 / 141 | 42 / 313 | 21 / 144 / SKID / 6.3 |
+| tractor_plow | 10 | 35 | 15 / 13 | 4 / 2 / SKID | 1 / 0 | 1 / 0 | 1 / 0 / - / 10 |
+| tractor_plow | 30 | 62 | 31 / 86 | 12 / 34 / SKID | 23 / 49 | 16 / 35 | 11 / 31 / SKID / 3.77 |
+| tractor_plow | 60 | 177 | 29 / 134 | 20 / 106 / SKID | 20 / 101 | 19 / 104 | 18 / 101 / SKID / 6.1 |
+| tractor_plow | 100 | 219 | 24 / 213 | 28 / 246 / SKID | 42 / 295 | 31 / 219 | 30 / 249 / SKID / 10.62 |
+
+### 5.3 Findings (measured)
+
+1. **The proposed 4 mph step is not sufficient.**
+   - It brakes **more slowly than coasting**. Cruise control keeps the engine pushing toward the slowly falling target, so the vehicle stays under power.
+   - From 100 mph it needs **25 rounds and about 300 tiles** (24 rounds and about 270 tiles from 95 mph); coasting stops in 19–50 rounds, 170–394 tiles.
+   - 300 tiles is more than two reality-bubble widths of travel with nobody steering.
+2. **Larger steps help but stay slow at speed.**
+   - 8 mph per round: 12–13 rounds, 125–153 tiles from 100 mph.
+   - 16 mph per round: 6 rounds, 53–58 tiles.
+3. **Full braking** (cruise target 0, the vehicle's own brakes every turn) stops road vehicles from 100 mph in **2–5 rounds, 9–32 tiles**, and from 60 mph in 1–3 rounds, 0–11 tiles.
+   - Peak deceleration is 26–64 mph per round, the vehicle's real brake limit.
+   - Vanilla has no deceleration injury, so no passenger harm results.
+   - It uses only vanilla mechanics: a player can reach the same state by braking repeatedly.
+4. **Unsafe behaviour found: braking on thick ice starts skids.**
+   - Every braking strategy skidded above about 10 mph on thick ice (`SKID`): `thrust()` sets `skidding` on thick ice (always above 10 mph, otherwise 1 in 4; `vehicle_move.cpp:499–512`).
+   - Braking does not shorten the distance there (similar to coasting), and a skid makes the direction random.
+   - Coasting never calls `thrust()` without control, so it **does not** trigger this skid path.
+5. **Vanilla wait** keeps full speed (about 7.4 tiles per round per 10 mph): 745 tiles in 30 rounds at 100 mph.
+
+### 5.4 Recommendation (for approval; supersedes the 4 mph proposal in §1.3)
+
+- **Auto-resolved driver rounds** (timeout, inactive, disconnected; exploration or combat): **full controlled braking**. Set the cruise target to 0 once, so the vehicle's brakes act every turn until it stops, with no steering change.
+- **Exception, low traction:** if the vehicle is on thick ice, or already skidding, **do not brake**. Release the cruise target and coast, because braking there creates skids without shortening the stop.
+- **Explicit wait:** vanilla (keep cruise and heading).
+- **Required:** cruise control for npc-backed drivers (§1.1). Without it, players 2–4 can neither hold speed nor use cruise-based braking.
+- **Not covered by this test** (to test in the combat-mode prototype):
+  - curves and obstacles
+  - trailers and towing
+  - boats and aircraft
+  - damaged brakes
+  - other low-traction surfaces (mud, thin ice, water)
+  - several seeds
+
+## 6. Fast-forward interruption basis: vanilla critical-injury, health and wake-up rules (Q14 #2)
+
+### 6.1 What vanilla actually uses (verified)
+
+| Vanilla rule | Code | Condition |
+|---|---|---|
+| Taking damage | `Character::apply_damage()` → `on_hurt()` (`character_health.cpp:2685, 3030–3055`) | **any** damage (including effect `hurt` ticks, e.g. poison) wakes a sleeper and raises the `attacked` distraction ("You were hurt!") |
+| Pain burst | `react_to_felt_pain()` (`character_health.cpp:283–305`) | a distraction when a pain increase is ≥ 2 (avatar only); **wakes a sleeper when the increase is ≥ 3–5** (heavy-sleeper traits raise it) |
+| Noise | `sounds.cpp:650–665`; alarms (`player_hardcoded_effects.cpp:1510–1514`) | volume against a dice roll, adjusted by sleep traits; "not kidding about sleep-through-firefight" |
+| Motion alarm, danger instinct | `do_turn.cpp:413, 519` | wakes and interrupts |
+| Asthma attack | `suffer.cpp:666` | wakes |
+| Skin burning or irritation | `suffer.cpp:1015` | wakes |
+| Freezing | `character_body.cpp:782–786` | torso at `BODYTEMP_VERY_COLD`, or frostbite, wakes |
+| Vomiting | `character_health.cpp:2534` | wakes (not when only retching) |
+| Hostile very close | `game::is_hostile_very_close()` (`game.cpp:3713`, `DANGEROUS_PROXIMITY`) | activity distraction |
+| Dangerous field | `game::is_in_dangerous_field()` (`game.cpp:3741`) | activity distraction |
+| Starvation risk | `player_activity.cpp:522–526` | hunger ≥ 300 and starvation > 5,300, checked `once_every( 2_hours )` |
+| Dehydration | `player_activity.cpp:527–530` | thirst > 520 |
+| Temperature | `player_activity.cpp:531–540` | any body part above `BODYTEMP_VERY_HOT` or below `BODYTEMP_VERY_COLD` |
+| Blood loss | `vitamin.json` `blood`: `hypovolemia` stages at −5,000 / −7,510 / −15,010 / −20,010, death at −50,000 | **no interruption in vanilla** |
+| **Bleeding** | `eff_fun_bleed` drains the `blood` and `redcells` vitamins (`player_hardcoded_effects.cpp:219–240`); it does **not** call `apply_damage()` | ⚠ **vanilla never wakes or interrupts for bleeding** |
+| HP percentage | — | ⚠ **vanilla has no generic HP-percentage interruption.** The only HP thresholds found are trait-specific (adrenaline: head < 25 or torso < 15 HP, `character_health.cpp:3036`). |
+
+**Gating, verified:**
+- Most activity distractions are gated by **global UI settings** (`uistate.distraction_*`, `uistate.h`) and the per-activity ignore list (`is_distraction_ignored`).
+- The pain distraction is **avatar-only** (`is_avatar()`).
+
+### 6.2 Proposed interruption rules (replaces the blanket threshold in §2 item 4)
+
+- **The 25% body-part HP threshold is withdrawn.** It has no vanilla basis.
+- **Emergencies** (stop shared fast-forward for everyone; reset all consents, Q14 #2):
+  1. danger evaluation: a hostile threat (Safe Mode conditions, per player), a hostile very close
+  2. any damage taken (vanilla `on_hurt` path), which includes poison and effect `hurt` ticks
+  3. a pain burst at the **vanilla wake threshold** (increase ≥ 3–5, with sleep traits)
+  4. any event that would **wake a sleeping character** by vanilla rules: noise, alarm, motion alarm, asthma, burning skin, freezing, vomiting
+  5. dangerous field at the player's position
+  6. vanilla danger levels of hunger, thirst and temperature (§6.1)
+  7. vehicle crash, loss of control, skidding (§2 item 9)
+  8. **bleeding** (Q12 #7), a **co-op rule beyond vanilla**, because vanilla bleeding never wakes or interrupts. Proposed threshold: any active `bleed` effect, or `hypovolemia` stage ≥ 1.
+- **Per-player settings:** a player's `uistate.distraction_*` toggles and per-activity ignore lists apply **only to their own activity**. They never suppress an emergency for the shared fast-forward stop (Q14 #2).
+- **Evaluated by the host for each player**, not only the avatar. The pain and distraction paths are avatar-only today, so they need a per-player hook.
+- **Open:**
+  - bleed threshold: any bleed, or only intensity ≥ N?
+  - is a pain increase ≥ 2 (the distraction threshold) enough, or only the wake threshold (≥ 3–5)? Proposed: the wake threshold
+
+## 7. Dual-purpose effects: application sites inspected (Q14 #5)
+
+### 7.1 Results
+
+- All 15 core dual-use effects were reviewed against every application site, in C++ and JSON (rows in `07a`).
+- **14 need no split:**
+  - every application of `blind_no_msg`, `deaf`, `nausea`, `invisibility`, `darkness`, `gliding`, `slow_descent`, `ignore_fall_damage`, `incorporeal`, `effect_temporary_levitation`, `motor_seizure` and `photophobia` is short (seconds to minutes), so these are **action**
+  - `lung_collapse` is always permanent (monster weakpoints), so it is **neutral**
+  - `hypovolemia` is a derived state of the `blood` vitamin: bleeding drains it on the action clock, regeneration is world
+- **Two genuinely mixed cases:**
+  1. **`blind` and `downed` from the overdose blackout** (`suffer.cpp:1374–1380`): 30–60 min, applied together, while every other application is seconds to minutes.
+  2. **Monster injuries `maimed_*`** (12 types): weakpoint applications range from **1–100 s** (a tactical disable) to **1 day** (86,400 s) and **permanent**. Counted across `data/json`: for example, `maimed_leg` is short 14 times, 1 day 4 times, permanent 3 times.
+
+### 7.2 Recommendation (for approval): a per-application clock, not duplicate effect types
+
+- Each effect type gets a **default clock**. A caller may **override it per application** (in C++ at `add_effect()`, or with an optional JSON field at the application site, which **adds** data and changes no existing values).
+- With this:
+  - the blackout's 30–60 min `blind` and `downed` can be **world**
+  - long `maimed_*` applications (1 day) **world**, short ones **action**
+  - permanent ones are **neutral**
+- **No new effect types** (Q14 #5: split only when behaviours genuinely need different clocks; here the *same* behaviour is applied with different durations).
+- **Cost:** the effect needs to store its clock per instance, and saves must keep it.
+- **Open:** approve the per-application override, or prefer splits for these two cases.
+
+## 8. Status of the remaining audits after Q14
+
+| Item | Decision | Status |
+|---|---|---|
+| Driver timeout | Q14 #1: controlled braking, vanilla wait, no uncontrolled vehicles, cruise control for players 2–4 | approved in principle; braking strength measured (§5); **full braking with a low-traction exception awaits approval** |
+| Fast-forward interruptions | Q14 #2: emergencies ignore personal settings; all consents reset | approved; rules rebuilt on vanilla basis (§6); bleed and pain thresholds open |
+| Fire catch-up | Q14 #3: burn-out only, elapsed **world** time, no spread; a documented departure from vanilla | approved; to be tested separately |
+| Gas, smoke, acid | Q14 #4: tactical clouds action; unloaded decay by elapsed **action** time; gore may be world | approved |
+| Venom, drugs, painkillers, healing | Q14 #5: initial classification | approved categories; item mapping in `07a` (72 core rows) |
+| Dual-use effects | Q14 #5: inspect before splitting | inspected (§7); per-application clock recommended |
+| NPC social timers | Q14 #6: world | approved (59 core rows) |
+| Mod effects | Q14 #7: Magiclysm, MindOverMatter, Xedra Evolved first; provisional default action | **0 of 1,158 reviewed by hand**; all provisional. The audit is **not complete**. |
+| EOCs | Q14 #8: by purpose, not interval; provisional default action | **0 of 1,508 rows (484 recurring, 1,024 delayed uses) reviewed by hand**; all provisional |
+| Short tactical devices | Q14 #9: action | approved |
+| Long countdown processes | — | manually reviewed proposal: world (27 core) |

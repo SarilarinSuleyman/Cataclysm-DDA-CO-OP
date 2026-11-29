@@ -435,3 +435,41 @@ The first proposed table (2026-11-29, before Q10) is replaced by §6.3 B above. 
 - **Q7 in combat mode (Q12, `06` §10):** Q7's "player movement and combat in real time at a playable pace" applies to **exploration mode**. In combat mode, action pacing follows resolved rounds. The action/world separation itself is unchanged.
 - **Fast-forward stop (Q12 #7):** the shared danger evaluation (threats) and the separate survival interruptions (bleeding etc.) both stop fast-forward. This refines Q10 #13 and replaces the bleed-in-danger-predicate proposal of `05` §5 item 11.
 - **Q13 (2026-11-29):** the remaining world-time audits (fire, clouds, venom, monster injuries, drugs, dual-use effects, NPC social timers, mod effects, EOCs, long countdown items) are in `07` §3 with per-item tables in `07a`/`07b`. **All proposed, awaiting review; nothing in them is approved yet.** The fast-forward interruption classification is in `07` §2.
+
+### 6.10 Decision Q14 (owner, 2026-11-29): clock items
+
+- **Fire catch-up: burn-out only** for the initial implementation.
+  - Unloaded fires do not spread during catch-up. On reload, elapsed **world** time is accounted for and fires age and burn out accordingly.
+  - Uncontrolled propagation and expensive catch-up simulation are avoided.
+  - This is an **intentional departure from vanilla's unloaded-area freeze**; it is documented and tested separately. Limited spread may follow later.
+- **Gas, smoke, acid:**
+  - Tactical clouds use **action time**; their decay never becomes 4.8× faster because of world time.
+  - In unloaded areas their decay uses **elapsed action time**, not world time.
+  - Gore and persistent residue may use world time where appropriate.
+- **Initial classification** (Q14 #5):
+  - acute venom and combat poisoning: action
+  - long-term poison and prolonged weakening: world
+  - short combat drugs: action
+  - long-acting medication **and painkillers**: world
+  - long-term recovery and healing: world
+  - short combat effects: action
+  - Dual-purpose effects are inspected before any split; no unnecessary duplicate effect types. Inspected: `07` §7. A per-application clock is recommended instead of splits.
+- **NPC social timers:** world (approved).
+- **Mod effects:**
+  - Review Magiclysm, MindOverMatter and Xedra Evolved first, then the others by impact and usage.
+  - Unreviewed mod effects default to **action**, **provisional**.
+  - Manually reviewed and automatically pre-classified entries are kept clearly apart. The audit is **not complete** until the entries are reviewed.
+- **EOCs:**
+  - Review the 167 recurring and 565 delayed EOCs flagged, and in fact all of them, **by purpose, not interval**.
+  - Unreviewed EOCs default to **action**, **provisional**.
+- **Short tactical devices** (smoke bombs, flares, gas grenades, firecrackers): action (approved).
+- **Fast-forward:**
+  - Emergencies are never suppressed by personal ignore settings.
+  - All consents reset after an emergency interruption.
+  - The rules are based on vanilla critical-injury, health and wake-up rules (`07` §6); **no blanket HP threshold**.
+- **Audit status levels** (used in `07a`/`07b`):
+  - verified vanilla behaviour
+  - manually reviewed proposal
+  - automatically pre-classified provisional entry
+  - unresolved
+  - Automatically generated classifications are never treated as reviewed decisions.

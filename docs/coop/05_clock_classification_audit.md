@@ -102,7 +102,7 @@ The owner asked for the fix. Per the instruction "update planning documents only
 ## 5. Conflicts and open decisions found by the audit
 
 1. **Per-effect clock attribute:** a code-side table, or a new optional JSON field (added data, no existing values changed)? (Finding 2.)
-2. **Fire catch-up in unloaded areas:** burn-out only, bounded spread, or fuel-limited spread? Any choice changes vanilla, even at 24 h/day. (§4.)
+2. *(Decided by Q14 #3: burn-out only, by elapsed world time; `04` §6.10.)* **Fire catch-up in unloaded areas:** burn-out only, bounded spread, or fuel-limited spread? Any choice changes vanilla, even at 24 h/day. (§4.)
 3. **Gas, smoke and acid fields** (31 tactical field types): their decay is calendar-based today, so a tear-gas cloud would clear 4.8× faster. Proposed: action. Not covered by decision 2, which covers fire only.
 4. **Dual-use effects** (15 core, e.g. `blind`, `deaf`, `nausea`, `hypovolemia`, `motor_seizure`): one effect type is applied both by attacks and by long-term causes, so it needs one clock or a split into two effect types. Splitting would add effect types and change JSON references, which is a content change and needs approval.
 5. **Venom and poison** (10 core): combat effect (#5) or disease (#6)?
