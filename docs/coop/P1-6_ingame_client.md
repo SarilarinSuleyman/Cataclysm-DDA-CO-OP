@@ -44,7 +44,11 @@
   - only changed chunks are re-sent, and none in an idle world;
   - names and body parts are sent.
 - **All co-op tests:** 41 test cases pass on seeds 20261129, 7 and 99.
-- **Full suite:** FULL_SUITE_P16
+- **Full suite** (`--rng-seed 20261202`):
+  - **First run:** three P1-5 tests failed as well as the 4 known upstream failures (`coop_p15_slow_character…`, `…fast_character…`, `…cannot_flood…`).
+  - **Cause:** the P1-5 test characters came from a randomised NPC template, so their move costs depended on the RNG state left by earlier tests.
+  - **Fix (`30c70830`):** the characters are reset to a deterministic state.
+  - **Rerun:** only the 4 known upstream failures (`memorials`, `available_reloadables`, `monster_speed_description`, `achievements_tracker`). **No new failure.**
 - **Real two-process test** (curses build, two `cataclysm` processes in tmux, same machine):
   1. The client connects as player 2, and its screen shows the host's world. Comparing the screens aligned by terrain, every compared tile matched (1,493–2,474 tiles per comparison, vehicles excluded); one capture matched 99.9%.
   2. The host's character appears on the client at exactly the position the host shows.
