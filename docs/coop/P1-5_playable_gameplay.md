@@ -388,7 +388,7 @@ Not done: ranged combat, a targeting UI, martial-arts interactions beyond what `
    - TCP only, IPv4, POSIX only; Windows stubs remain;
    - tokens are not secure;
    - the handshake needs the build id and content hash; the info file is a stop-gap.
-9. **Style check:** the project's `astyle` check fails on three co-op files from earlier phases (`src/coop_ui.cpp`, `tests/coop_bench_test.cpp`, `tests/coop_players_test.cpp`; also on `f6332cb7`), so release builds of the game need `ASTYLE=0`. All files changed in P1-5 pass the check.
+9. **Style check:** resolved. Three co-op files from earlier phases (`src/coop_ui.cpp`, `tests/coop_bench_test.cpp`, `tests/coop_players_test.cpp`) failed the project's `astyle` check. They were reformatted (whitespace only) in `2e02449b` on `proto/p1-5-astyle-fix`. `make astyle-check` now passes and release builds succeed normally.
 10. **The idle-host fix** (§10.3) is verified in the real game; its automated coverage is only the note/take unit test.
 
 ---
