@@ -1,0 +1,184 @@
+name: Co-op Windows test package
+
+# Native Windows build of the co-op prototype (P1-6) and a portable test
+# package. Runs only for the package branch (or by hand). The ZIP is uploaded
+# only when the build and every test step below succeeded.
+
+on:
+  push:
+    branches:
+    - proto/p1-6-windows-package
+  workflow_dispatch:
+
+concurrency:
+  group: coop-windows-package-${{ github.ref_name }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  # Build release-only vcpkg dependencies (disk space), as msvc-full-features.yml.
+  VCPKG_OVERLAY_TRIPLETS: ${{ github.workspace }}\.github\vcpkg_triplets
+  COOP_TEST_TAGS: '[coop_p16],[coop_p15],[coop_p14],[coop_p13],[coop_players],[coop_clock]'
+
+jobs:
+  compile-shaders:
+    name: Compile shaders
+    # The tiles build needs these SDL3 shader artifacts at run time.
+    runs-on: ubuntu-24.04
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+    - name: Build SDL3 shader artifacts
+      uses: ./.github/actions/build-sdl3-shaders
+      with:
+        artifact-name: coop-cdda-shaders
+        retention-days: "1"
+
+  windows:
+    name: Windows build, tests and package
+    needs: compile-shaders
+    runs-on: windows-2022
+    timeout-minutes: 350
+
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+
+    - name: Fetch shader artifacts
+      uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+      with:
+        name: coop-cdda-shaders
+        path: data/shaders
+
+    - name: Mark shader artifacts fresh
+      shell: bash
+      run: |
+        touch data/shaders/build-*.stamp data/shaders/*.spv data/shaders/*.dxil data/shaders/*.msl
+
+    - name: Add msbuild to PATH
+      uses: microsoft/setup-msbuild@6fb02220983dee41ce7ae257b6f4d8f9bf5ed4ce # v2
+
+    - name: Use GNU tar to enable zstd for actions/cache
+      run: |
+        echo C:\Program Files\Git\usr\bin>>"%GITHUB_PATH%"
+      shell: cmd
+
+    - name: Install stable CMake
+      uses: lukka/get-cmake@f176ccd3f28bda569c43aae4894f06b2435a3375 # latest
+      with:
+        cmakeVersion: 3.31.6
+
+    - name: Install vcpkg
+      uses: lukka/run-vcpkg@b1a0dd252f06b9e25b3c022a9a03bd7a427fb6a2 # v11.6
+      with:
+        vcpkgDirectory: '${{ runner.workspace }}/b/vcpkg'
+        vcpkgGitCommitId: 'f6672d8e480ccdecddfad3fd1b838ba369ffe6cd'
+
+    - name: Integrate vcpkg
+      run: |
+        vcpkg integrate install --vcpkg-root "$env:RUNNER_WORKSPACE\b\vcpkg"
+      env:
+        RUNNER_WORKSPACE: ${{ runner.workspace }}
+
+    - name: Cache vcpkg installed packages
+      uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+      with:
+        path: msvc-full-features/vcpkg_installed
+        key: vcpkg-installed-sdl3-${{ hashFiles('msvc-full-features/vcpkg.json', '.github/vcpkg_triplets/x64-windows-static.cmake') }}-f6672d8e480ccdecddfad3fd1b838ba369ffe6cd
+
+    - name: Symlink intermediates to C
+      run: |
+        mkdir -p "$env:TEMP\objwin"
+        New-Item -ItemType SymbolicLink -Target "$env:TEMP\objwin" objwin
+
+    - name: Build game and tests (MSVC, Release x64)
+      run: |
+        msbuild -m -p:Configuration=Release -p:Platform=x64 "-target:Cataclysm-vcpkg-static;Cataclysm-test-vcpkg-static" msvc-full-features/Cataclysm-vcpkg-static.sln
+        if ($LASTEXITCODE -ne 0) { exit 1 }
+        Get-Item cataclysm-tiles.exe, Cataclysm-test-vcpkg-static-Release-x64.exe | Format-Table Name, Length
+
+    - name: Build coop_net_selftest (MSVC)
+      shell: cmd
+      run: |
+        for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set VSPATH=%%i
+        call "%VSPATH%\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
+        cl /nologo /std:c++17 /EHsc /O2 /W3 /MT /Isrc tools\coop_client\coop_net_selftest.cpp src\coop_net.cpp /Fe:coop_net_selftest.exe ws2_32.lib || exit /b 1
+
+    - name: "Test 1/4: network self-test (Winsock, 127.0.0.1)"
+      run: |
+        .\coop_net_selftest.exe
+        if ($LASTEXITCODE -ne 0) { exit 1 }
+        "PASSED  coop_net_selftest: 18 local Winsock checks (listen, connect by IP and name, ordering, 64 KiB frames, disconnects, connect failures)" | Out-File -Append -Encoding ascii coop-test-summary.txt
+
+    - name: "Test 2/4: host and client as two separate processes"
+      run: |
+        function Test-TwoProcesses([string]$bind, [string]$address, [int]$port) {
+          # Only the final boolean may reach the pipeline: everything else goes
+          # to the log with Out-Host / Write-Host.
+          $h = Start-Process -FilePath .\coop_net_selftest.exe -ArgumentList 'host', $bind, $port -PassThru -NoNewWindow -RedirectStandardOutput "host-$port.txt"
+          $null = $h.Handle
+          Start-Sleep -Seconds 2
+          .\coop_net_selftest.exe client $address $port | Out-Host
+          $client = $LASTEXITCODE
+          if (-not $h.WaitForExit(60000)) { $h.Kill(); Write-Host "host process did not finish"; return $false }
+          Get-Content "host-$port.txt" | Out-Host
+          Write-Host "host exit code $($h.ExitCode), client exit code $client"
+          return [bool]($h.ExitCode -eq 0 -and $client -eq 0)
+        }
+        if (-not (Test-TwoProcesses '127.0.0.1' '127.0.0.1' 7777)) { exit 1 }
+        "PASSED  two processes over 127.0.0.1: separate host and client processes exchange 50 frames" | Out-File -Append -Encoding ascii coop-test-summary.txt
+        # LAN path: host bound to all interfaces, client uses this machine's
+        # own network address (the traffic does not leave the machine).
+        $ip = (Get-NetIPAddress -AddressFamily IPv4 | Where-Object { $_.IPAddress -notlike '127.*' -and $_.IPAddress -notlike '169.254.*' } | Select-Object -First 1).IPAddress
+        Write-Output "Network address used: $ip"
+        if (-not $ip -or -not (Test-TwoProcesses '0.0.0.0' $ip 7778)) { exit 1 }
+        "PASSED  two processes, host bound to 0.0.0.0, client to the machine's network address $ip (LAN code path, same machine)" | Out-File -Append -Encoding ascii coop-test-summary.txt
+
+    - name: "Test 3/4: co-op test suite (P1-1 to P1-6)"
+      run: |
+        .\Cataclysm-test-vcpkg-static-Release-x64.exe --rng-seed time --order lex "$env:COOP_TEST_TAGS" | Tee-Object coop-tests.log
+        $code = $LASTEXITCODE
+        $summary = Select-String -Path coop-tests.log -Pattern '^(All tests passed|test cases:)' | Select-Object -Last 1
+        Write-Output "exit code $code; $summary"
+        if ($code -ne 0) { exit 1 }
+        "PASSED  co-op tests $env:COOP_TEST_TAGS : $($summary.Line)" | Out-File -Append -Encoding ascii coop-test-summary.txt
+
+    - name: Package
+      run: |
+        .\tools\coop_client\windows\package.ps1 -Out coop-package -TestSummary coop-test-summary.txt
+        if ($LASTEXITCODE -and $LASTEXITCODE -ne 0) { exit 1 }
+
+    - name: "Test 4/4: the packaged game starts (runtime DLLs present)"
+      run: |
+        $p = Start-Process -FilePath .\coop-package\cataclysm-tiles.exe -ArgumentList '--version' -WorkingDirectory coop-package -PassThru -Wait
+        Write-Output "cataclysm-tiles.exe --version exit code: $($p.ExitCode)"
+        if ($p.ExitCode -ne 0) { exit 1 }
+        $s = Start-Process -FilePath .\coop-package\coop_net_selftest.exe -WorkingDirectory coop-package -PassThru -Wait -NoNewWindow
+        if ($s.ExitCode -ne 0) { exit 1 }
+        "PASSED  packaged cataclysm-tiles.exe and coop_net_selftest.exe start from the package folder" | Out-File -Append -Encoding ascii coop-test-summary.txt
+        Copy-Item coop-test-summary.txt coop-package\TESTS-PASSED.txt
+        Get-Content coop-test-summary.txt
+
+    - name: Publish the ZIP (only after every step above succeeded)
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+      with:
+        name: cdda-coop-p1-6-windows-x64
+        path: coop-package
+        retention-days: 30
+        if-no-files-found: error
+
+    - name: Keep test logs on failure
+      if: failure()
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+      with:
+        name: coop-windows-failure-logs
+        path: |
+          coop-tests.log
+          host-*.txt
+          coop-test-summary.txt
+        retention-days: 14
+        if-no-files-found: ignore
