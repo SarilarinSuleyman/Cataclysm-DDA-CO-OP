@@ -494,8 +494,47 @@ Each item has five parts: vanilla behaviour, proposed clock, why, consequences, 
 
 ### 9.3 Still open across the audit (not reviewed by hand yet)
 
+> **Superseded by §10:** everything listed here was reviewed by hand in `07e_remaining_review.md`.
+
 - **185 effect types** in other mods (§9.1).
 - **75 mod field types** (`05b` §1) and **21 mod countdown items** (`05b` §4, `07b` §3): still AUTO PRE-CLASSIFIED, PROVISIONAL (default action).
 - **Core:**
   - 54 effect types UNRESOLVED (`07a`), including the **12 monster injuries and 8 internal helpers** that must be reviewed through their callers (Q15 #5)
   - 129 core effects and 27 long countdown processes are manually reviewed proposals awaiting approval
+
+---
+
+## 10. Audit status after the remaining-items review (`07e`)
+
+- **Scope of `07e`:** the 185 effect types of the other 18 mods, the 75 mod field types, the 21 mod countdown items, the 54 core effects that were UNRESOLVED (including the 12 `maimed_*` injuries and 8 helpers), and an implementation check of the 27 long countdown processes. Read-only; no code, data or mod content changed.
+- **No item in the clock audit is AUTOMATICALLY PRE-CLASSIFIED any more.** Every effect, field, EOC and countdown row has been reviewed by hand (`07a`/`07c`/`07e` for effects, `05b`/`07e` for fields and countdowns, `07d` for EOCs).
+
+### 10.1 Totals per category
+
+| category | rows | APPROVED | MANUALLY REVIEWED PROPOSAL | AUTOMATICALLY PRE-CLASSIFIED | UNRESOLVED | other |
+|---|---|---|---|---|---|---|
+| Core effects, Q10-approved (`05a`) | 215 | 202 | 0 | 0 | 0 | 13 n/a (obsolete) |
+| Core effects still open after Q10 (`07a`, incl. `07e` §4) | 314 | 146 | 167 | 0 | 1 | — |
+| Mod effects: Magiclysm, MindOverMatter, Xedra Evolved (`07c`) | 973 | 457 | 453 | 0 | 63 | — |
+| Mod effects: other 18 mods (`07e` §1) | 185 | 88 | 97 | 0 | 0 | — |
+| Field types, core (`05b` §1) | 172 | 35 | 70 | 0 | 0 | 67 zone markers, verified data-only |
+| Field types, mods (`07e` §2) | 75 | 30 | 42 | 0 | 3 | — |
+| Recurring EOCs (`07d`) | 484 | 147 | 335 | 0 | 2 | — |
+| Delayed EOC uses (`07d`) | 1,024 | 147 | 857 | 0 | 20 | — |
+| Countdown items, core (`05b` §4, `07e` §5) | 61 | 34 | 27 | 0 | 0 | — |
+| Countdown items, mods (`07e` §3) | 21 | 17 | 4 | 0 | 0 | — |
+| Timed event types (`05b` §2; not part of `07e`) | 20 | 2 | 17 | 0 | 0 | 1 placeholder (`NONE`) |
+
+Notes on the counts:
+- Core effects: 531 definitions in `05a` (528 unique ids; `took_antihistamine`, `effect_portal_storm_dungeon_time_tracker` and `star_vampire_blood_drink` are each defined twice). `07a` lists 314 unique ids.
+- Core fields: the 35 approved are 4 fire rows (Q10 #2) and the 31 tactical rows covered by Q14 #4 (§8), whose `05b` row text predates that decision.
+- Core countdowns: 30 explosive fuses (Q10 #10) and 4 short tactical devices (Q14 #9) are approved; the 27 long processes stay proposals (world).
+- Mod effects from `07c` are counted per row (973 rows, 967 unique ids).
+
+### 10.2 What remains open
+
+- **UNRESOLVED (89 rows):** 63 mod effects from `07c` (mostly Xedra Evolved time powers and powers whose meaning depends on the upkeep rule), 22 EOC entries from `07d`, 3 time-manipulation fields (`fd_frozen_time`, `fd_frozen_time_permanent`, `fd_xedra_dreamer_accelerated_time`) and 1 core effect (`effect_portal_storm_dungeon_time_tracker`, encounter pacing).
+- **Proposals awaiting owner approval:** everything in the PROPOSAL column above. None was promoted by this review.
+- **Owner decisions needed:** `07c` flags, `07d` flags, and `07e` §8 (encounter pacing, time-manipulation fields, long monster injuries and serums, long tactical buffs, day-scale rewards, teleglow, lingering weapon residue, the fading-embers loot window, avatar-only code paths).
+- **Multiplayer compatibility (separate from clocks):** `07e` §6 flags Sky Island, Xedra Evolved, MindOverMatter, BombasticPerks, XedraWood, desert_region, classic_zombies, Aftershock, Isolation-Protocol and Defense_Mode for dedicated co-op testing, with evidence. No mod is recommended for removal.
+- **Documentation inconsistencies found:** `07e` §7. No contradiction between owner decisions was found.

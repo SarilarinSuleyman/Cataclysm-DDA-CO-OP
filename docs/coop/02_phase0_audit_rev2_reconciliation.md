@@ -284,3 +284,7 @@ Full record, review and open points: `06_combat_mode_design.md`.
     - asymmetric player and monster debuffs
     - encounter pacing
     - regeneration traits that stop bleeding
+- **Remaining-items review (`07e`):**
+  - Clock audit: every effect, field, EOC and countdown row is now reviewed by hand (totals in `07` §10).
+  - New owner flags (`07e` §8): encounter pacing in the portal-storm dungeon, time-manipulation fields, long monster injuries, long tactical buffs, day-scale rewards, teleglow, lingering weapon residue.
+  - Multiplayer compatibility risks with evidence (`07e` §6): global expedition state (Sky Island), avatar-only code paths (core teleglow, fake cold and flu, amigara; `avatar_moves` EOCs in several mods), per-player dimensions, weather fields placed around one player.

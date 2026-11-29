@@ -4,6 +4,10 @@ Part of `05_clock_classification_audit.md`. Source: upstream `5ade8a3`.
 
 ## 1. Field types (247)
 
+- **Update after Q14 and Q15 (`07e`):**
+  - Q14 #4 approved **action for tactical clouds and combat fields** (`07` §8). The 31 core rows grouped "tactical or combat field" below predate that decision and still read "proposed"; the decision governs.
+  - The **75 mod field rows** were reviewed by hand (`07e` §2); each row now shows the manual result.
+
 - **Mechanism, verified** (`field.cpp:111–125`, `map_field.cpp`):
   - Fire ages by `age += 1_turns` per `process_fields()` call, so it is per call.
   - Other fields with a `half_life` decay against a calendar `decay_time`, so they decay with world time automatically.
@@ -184,81 +188,81 @@ Part of `05_clock_classification_audit.md`. Source: upstream `5ade8a3`.
 | core | `fd_weedsmoke` | swirl of pot smoke | 325 turns | gas |  | ambient, story or mod field | PROPOSED: review | proposed | not covered |
 | core | `fd_wood_loot_zone` | wood loot zone |  |  |  | zone marker | neutral (no half-life, no processing over time) | verified | data: no `half_life` |
 | core | `fd_yellow_incense` | swirl of yellow incense | 35 minutes | gas |  | ambient, story or mod field | PROPOSED: review | proposed | not covered |
-| Isolation-Protocol | `fd_crawling_darkness` | darkness | 5 minutes |  |  | mod field | PROPOSED: review | proposed | mod field, not individually reviewed |
-| Magiclysm | `fd_alkahest` | alkahest splatter | 8 h | liquid | alkahest | mod field | PROPOSED: review | proposed | mod field, not individually reviewed |
-| Magiclysm | `fd_cold_energy` | Ice haze | 3 seconds | gas | ice_energy | mod field | PROPOSED: review | proposed | mod field, not individually reviewed |
-| Magiclysm | `fd_dazzling_thaumic` | dazzling | 1 turns | plasma | blind | mod field | PROPOSED: review | proposed | mod field, not individually reviewed |
-| Magiclysm | `fd_eshaper_dust` | dust | 20 seconds | gas |  | mod field | PROPOSED: review | proposed | mod field, not individually reviewed |
-| Magiclysm | `fd_fog_permanent` |  | 999999999 minutes |  |  | mod field | PROPOSED: review | proposed | mod field, not individually reviewed |
-| Magiclysm | `fd_fright` | dreadful presence | 2 minutes | gas | eff_frightful_presence | mod field | PROPOSED: review | proposed | mod field, not individually reviewed |
-| Magiclysm | `fd_kelvinist_cold` | chill air | 30 minutes | gas |  | mod field | PROPOSED: review | proposed | mod field, not individually reviewed |
-| Magiclysm | `fd_kelvinist_warmth` | heated air | 30 minutes | gas |  | mod field | PROPOSED: review | proposed | mod field, not individually reviewed |
-| Magiclysm | `fd_mana_overload` | shimmering air | 10 seconds | gas | effect_mana_overload | mod field | PROPOSED: review | proposed | mod field, not individually reviewed |
-| Magiclysm | `fd_nullifying_field` | emptiness | 10 seconds | gas | effect_disjunction | mod field | PROPOSED: review | proposed | mod field, not individually reviewed |
-| Magiclysm | `fd_obscuring_fog` | thick fog | 7 minutes | gas |  | mod field | PROPOSED: review | proposed | mod field, not individually reviewed |
-| Magiclysm | `fd_rad_mage_aura` | hazy cloud | 100 minutes | gas |  | mod field | PROPOSED: review | proposed | mod field, not individually reviewed |
-| Magiclysm | `fd_safe_shoppers` | hair on your neck | 30 minutes | gas | safe_shoppers | mod field | PROPOSED: review | proposed | mod field, not individually reviewed |
-| Magiclysm | `fd_vault_atmosphere` | crisp air | 10 minutes | gas | vault_atmosphere | mod field | PROPOSED: review | proposed | mod field, not individually reviewed |
-| MindOverMatter | `fd_cold_air_nether_chill` | chill air | 50 minutes | gas |  | mod field | PROPOSED: review | proposed | mod field, not individually reviewed |
-| MindOverMatter | `fd_cold_air_nether_deep` | chill air | 50 minutes | gas |  | mod field | PROPOSED: review | proposed | mod field, not individually reviewed |
-| MindOverMatter | `fd_darkness` | darkness | 5 minutes |  |  | mod field | PROPOSED: review | proposed | mod field, not individually reviewed |
-| MindOverMatter | `fd_neutralizing_field` | droning hum | 1 minutes | gas | effect_psi_null,effect_psi_turn_off_powe | mod field | PROPOSED: review | proposed | mod field, not individually reviewed |
-| MindOverMatter | `fd_nullifying_field` | droning hum | 1 minutes | gas | effect_psi_null | mod field | PROPOSED: review | proposed | mod field, not individually reviewed |
-| MindOverMatter | `fd_photokin_light_1` | glimmer | 5 minutes | plasma |  | mod field | PROPOSED: review | proposed | mod field, not individually reviewed |
-| MindOverMatter | `fd_photokin_light_2` | glimmer | 15 minutes | plasma |  | mod field | PROPOSED: review | proposed | mod field, not individually reviewed |
-| MindOverMatter | `fd_photokin_light_3` | glimmer | 30 minutes | plasma |  | mod field | PROPOSED: review | proposed | mod field, not individually reviewed |
-| MindOverMatter | `fd_pyrokinetic_aura` | burning air | 1 seconds | gas | effect_pyrokinetic_aura_damage | mod field | PROPOSED: review | proposed | mod field, not individually reviewed |
-| MindOverMatter | `fd_pyrokinetic_heat` | overheated air | 20 minutes | gas |  | mod field | PROPOSED: review | proposed | mod field, not individually reviewed |
-| MindOverMatter | `fd_pyrokinetic_summon_heat_1` | heated air | 20 minutes | gas |  | mod field | PROPOSED: review | proposed | mod field, not individually reviewed |
-| MindOverMatter | `fd_pyrokinetic_summon_heat_2` | heated air | 20 minutes | gas |  | mod field | PROPOSED: review | proposed | mod field, not individually reviewed |
-| MindOverMatter | `fd_pyrokinetic_summon_heat_3` | heated air | 20 minutes | gas |  | mod field | PROPOSED: review | proposed | mod field, not individually reviewed |
-| MindOverMatter | `fd_pyrokinetic_summon_heat_4` | heated air | 20 minutes | gas |  | mod field | PROPOSED: review | proposed | mod field, not individually reviewed |
-| MindOverMatter | `fd_pyrokinetic_warmth` | heated air | 1 minutes | gas |  | mod field | PROPOSED: review | proposed | mod field, not individually reviewed |
-| MindOverMatter | `fd_radiation_aura` | glow | 2 seconds |  |  | mod field | PROPOSED: review | proposed | mod field, not individually reviewed |
-| MindOverMatter | `fd_tear_in_reality_temporary` | lingering distortion | 10 minutes |  |  | mod field | PROPOSED: review | proposed | mod field, not individually reviewed |
-| My_Sweet_Cataclysm | `fd_gum_web` | flimsy gum webs |  | solid | gummed | mod field | PROPOSED: review | proposed | mod field, not individually reviewed |
-| TEST_DATA | `fd_bash_bothfield` |  |  |  |  | mod field | PROPOSED: review | proposed | mod field, not individually reviewed |
-| TEST_DATA | `fd_bash_destroyfield` |  |  |  |  | mod field | PROPOSED: review | proposed | mod field, not individually reviewed |
-| TEST_DATA | `fd_bash_hitfield` |  |  |  |  | mod field | PROPOSED: review | proposed | mod field, not individually reviewed |
-| TEST_DATA | `fd_bash_nofield` | 1 |  |  |  | mod field | PROPOSED: review | proposed | mod field, not individually reviewed |
-| TEST_DATA | `fd_marker1` | 1 |  |  |  | mod field | PROPOSED: review | proposed | mod field, not individually reviewed |
-| TEST_DATA | `fd_marker2` | 1 |  |  |  | mod field | PROPOSED: review | proposed | mod field, not individually reviewed |
-| TEST_DATA | `fd_short_halflife` | sparks | 1 turns | plasma |  | mod field | PROPOSED: review | proposed | mod field, not individually reviewed |
-| TEST_DATA | `fd_test` | rashification | 2 minutes | gas | test_rash | mod field | PROPOSED: review | proposed | mod field, not individually reviewed |
-| TEST_DATA | `fd_test_green_glow` | green glow | 30 minutes | plasma |  | mod field | PROPOSED: review | proposed | mod field, not individually reviewed |
-| TEST_DATA | `test_fd_migration_new_id` | migrated |  |  |  | mod field | PROPOSED: review | proposed | mod field, not individually reviewed |
-| TEST_DATA | `test_field` | test field |  |  |  | mod field | PROPOSED: review | proposed | mod field, not individually reviewed |
-| Xedra_Evolved | `fd_acidic_mist` | greenish mist | 7 minutes | gas | acidic_mist | mod field | PROPOSED: review | proposed | mod field, not individually reviewed |
-| Xedra_Evolved | `fd_autumn_lost_fog` | obscuring fog | 12 minutes |  | blind,deaf | mod field | PROPOSED: review | proposed | mod field, not individually reviewed |
-| Xedra_Evolved | `fd_blood_karma` | karma splatter | 2 days | liquid |  | mod field | PROPOSED: review | proposed | mod field, not individually reviewed |
-| Xedra_Evolved | `fd_dream_wound_shadow` | oily sheen |  |  |  | mod field | PROPOSED: review | proposed | mod field, not individually reviewed |
-| Xedra_Evolved | `fd_emerald_poppy_pollen` | pollen cloud | 30 minutes | gas | ozmas_peace | mod field | PROPOSED: review | proposed | mod field, not individually reviewed |
-| Xedra_Evolved | `fd_frozen_time` | frozen time | 1 seconds |  |  | mod field | PROPOSED: review | proposed | mod field, not individually reviewed |
-| Xedra_Evolved | `fd_frozen_time_permanent` | stable frozen time |  |  |  | mod field | PROPOSED: review | proposed | mod field, not individually reviewed |
-| Xedra_Evolved | `fd_kreck_death_debris` | starry fragments |  | gas |  | mod field | PROPOSED: review | proposed | mod field, not individually reviewed |
-| Xedra_Evolved | `fd_mirrored` | rainbow glimmer |  |  |  | mod field | PROPOSED: review | proposed | mod field, not individually reviewed |
-| Xedra_Evolved | `fd_obscuring_fog` | thick fog | 7 minutes |  |  | mod field | PROPOSED: review | proposed | mod field, not individually reviewed |
-| Xedra_Evolved | `fd_pollen_arvore_weaken` | pollen cloud | 10 minutes | gas | effect_pollen_arvore_weaken | mod field | PROPOSED: review | proposed | mod field, not individually reviewed |
-| Xedra_Evolved | `fd_powder_of_revelation` | floating powder | 30 seconds | gas | effect_xe_reveal_invisibility | mod field | PROPOSED: review | proposed | mod field, not individually reviewed |
-| Xedra_Evolved | `fd_salamander_heat` | heated air | 20 minutes | gas |  | mod field | PROPOSED: review | proposed | mod field, not individually reviewed |
-| Xedra_Evolved | `fd_shoggoth_dissolution` | spilled protoplasm | 1 days | liquid |  | mod field | PROPOSED: review | proposed | mod field, not individually reviewed |
-| Xedra_Evolved | `fd_sylph_solid_fog` | solid fog | 999999999999 | gas |  | mod field | PROPOSED: review | proposed | mod field, not individually reviewed |
-| Xedra_Evolved | `fd_winter_magic_ice` | thin ice | 15 minutes |  | downed | mod field | PROPOSED: review | proposed | mod field, not individually reviewed |
-| Xedra_Evolved | `fd_xedra_dreamer_accelerated_time` | accelerated time | 2 seconds |  | effect_xedra_dreamer_accelerated_time | mod field | PROPOSED: review | proposed | mod field, not individually reviewed |
-| aftershock_exoplanet | `afs_heat_drain_field` | cold air | 15 seconds | gas |  | mod field | PROPOSED: review | proposed | mod field, not individually reviewed |
-| aftershock_exoplanet | `fd_clairvoyant` | clairvoyance | 1 seconds | solid |  | mod field | PROPOSED: review | proposed | mod field, not individually reviewed |
-| aftershock_exoplanet | `fd_deco_mist` | mist | 5 seconds | gas |  | mod field | PROPOSED: review | proposed | mod field, not individually reviewed |
-| aftershock_exoplanet | `fd_deco_mist_e` | mist | 5 seconds | gas |  | mod field | PROPOSED: review | proposed | mod field, not individually reviewed |
-| aftershock_exoplanet | `fd_elect_anomaly` | electrical anomaly | 20 turns | plasma |  | mod field | PROPOSED: review | proposed | mod field, not individually reviewed |
-| aftershock_exoplanet | `fd_foamcrete` | foamcrete |  | solid |  | mod field | PROPOSED: review | proposed | mod field, not individually reviewed |
-| aftershock_exoplanet | `fd_hot_airAC` | air conditioner |  | gas |  | mod field | PROPOSED: review | proposed | mod field, not individually reviewed |
-| aftershock_exoplanet | `fd_hot_airAC_temporary` | air conditioner | 120 seconds | gas |  | mod field | PROPOSED: review | proposed | mod field, not individually reviewed |
-| aftershock_exoplanet | `fd_migo_atmosphere` | foul-smelling air | 10 minutes | gas | migo_atmosphere | mod field | PROPOSED: review | proposed | mod field, not individually reviewed |
-| aftershock_exoplanet | `fd_rad_glimmer` | radiative glimmer | 1 turns | plasma |  | mod field | PROPOSED: review | proposed | mod field, not individually reviewed |
-| aftershock_exoplanet | `fd_toxic_dust` | toxic dust | 5 seconds | solid | poison | mod field | PROPOSED: review | proposed | mod field, not individually reviewed |
-| aftershock_exoplanet | `fd_toxic_foam` | toxic foam | 1 hours | solid | afs_badpoison,poison | mod field | PROPOSED: review | proposed | mod field, not individually reviewed |
-| desert_region | `fd_dust_storm` | gust of dust | 20 seconds | gas | dust_storm_blind,dust_storm_dust | mod field | PROPOSED: review | proposed | mod field, not individually reviewed |
-| other | `fd_null` | nothing |  |  |  | mod field | PROPOSED: review | proposed | mod field, not individually reviewed |
+| Isolation-Protocol | `fd_crawling_darkness` | darkness | 5 minutes |  |  | mod field | action | REVIEWED BY HAND (07e §2): APPROVED category (Q14 #4 tactical fields), mapping reviewed by hand | see `07e` §2 |
+| Magiclysm | `fd_alkahest` | alkahest splatter | 8 h | liquid | alkahest | mod field | action | REVIEWED BY HAND (07e §2): APPROVED category (Q14 #4 tactical fields), mapping reviewed by hand | see `07e` §2 |
+| Magiclysm | `fd_cold_energy` | Ice haze | 3 seconds | gas | ice_energy | mod field | action | REVIEWED BY HAND (07e §2): APPROVED category (Q14 #4 tactical fields), mapping reviewed by hand | see `07e` §2 |
+| Magiclysm | `fd_dazzling_thaumic` | dazzling | 1 turns | plasma | blind | mod field | action | REVIEWED BY HAND (07e §2): APPROVED category (Q14 #4 tactical fields), mapping reviewed by hand | see `07e` §2 |
+| Magiclysm | `fd_eshaper_dust` | dust | 20 seconds | gas |  | mod field | action | REVIEWED BY HAND (07e §2): APPROVED category (Q14 #4 tactical fields), mapping reviewed by hand | see `07e` §2 |
+| Magiclysm | `fd_fog_permanent` |  | 999999999 minutes |  |  | mod field | neutral (permanent) | REVIEWED BY HAND (07e §2): MANUALLY REVIEWED PROPOSAL | see `07e` §2 |
+| Magiclysm | `fd_fright` | dreadful presence | 2 minutes | gas | eff_frightful_presence | mod field | action | REVIEWED BY HAND (07e §2): APPROVED category (Q14 #4 tactical fields), mapping reviewed by hand | see `07e` §2 |
+| Magiclysm | `fd_kelvinist_cold` | chill air | 30 minutes | gas |  | mod field | as above | REVIEWED BY HAND (07e §2): MANUALLY REVIEWED PROPOSAL | see `07e` §2 |
+| Magiclysm | `fd_kelvinist_warmth` | heated air | 30 minutes | gas |  | mod field | action for spread and decay; world for the temperature effect | REVIEWED BY HAND (07e §2): MANUALLY REVIEWED PROPOSAL | see `07e` §2 |
+| Magiclysm | `fd_mana_overload` | shimmering air | 10 seconds | gas | effect_mana_overload | mod field | action for the field | REVIEWED BY HAND (07e §2): APPROVED category (Q14 #4 tactical fields), mapping reviewed by hand | see `07e` §2 |
+| Magiclysm | `fd_nullifying_field` | emptiness | 10 seconds | gas | effect_disjunction | mod field | action | REVIEWED BY HAND (07e §2): APPROVED category (Q14 #4 tactical fields), mapping reviewed by hand | see `07e` §2 |
+| Magiclysm | `fd_obscuring_fog` | thick fog | 7 minutes | gas |  | mod field | action | REVIEWED BY HAND (07e §2): APPROVED category (Q14 #4 tactical fields), mapping reviewed by hand | see `07e` §2 |
+| Magiclysm | `fd_rad_mage_aura` | hazy cloud | 100 minutes | gas |  | mod field | action | REVIEWED BY HAND (07e §2): APPROVED category (Q14 #4 tactical fields), mapping reviewed by hand | see `07e` §2 |
+| Magiclysm | `fd_safe_shoppers` | hair on your neck | 30 minutes | gas | safe_shoppers | mod field | action | REVIEWED BY HAND (07e §2): MANUALLY REVIEWED PROPOSAL | see `07e` §2 |
+| Magiclysm | `fd_vault_atmosphere` | crisp air | 10 minutes | gas | vault_atmosphere | mod field | action (in active areas) | REVIEWED BY HAND (07e §2): MANUALLY REVIEWED PROPOSAL | see `07e` §2 |
+| MindOverMatter | `fd_cold_air_nether_chill` | chill air | 50 minutes | gas |  | mod field | as above | REVIEWED BY HAND (07e §2): MANUALLY REVIEWED PROPOSAL | see `07e` §2 |
+| MindOverMatter | `fd_cold_air_nether_deep` | chill air | 50 minutes | gas |  | mod field | action for spread and decay; world for the temperature effect | REVIEWED BY HAND (07e §2): MANUALLY REVIEWED PROPOSAL | see `07e` §2 |
+| MindOverMatter | `fd_darkness` | darkness | 5 minutes |  |  | mod field | action | REVIEWED BY HAND (07e §2): APPROVED category (Q14 #4 tactical fields), mapping reviewed by hand | see `07e` §2 |
+| MindOverMatter | `fd_neutralizing_field` | droning hum | 1 minutes | gas | effect_psi_null,effect_psi_turn_off_powe | mod field | action | REVIEWED BY HAND (07e §2): APPROVED category (Q14 #4 tactical fields), mapping reviewed by hand | see `07e` §2 |
+| MindOverMatter | `fd_nullifying_field` | droning hum | 1 minutes | gas | effect_psi_null | mod field | action | REVIEWED BY HAND (07e §2): APPROVED category (Q14 #4 tactical fields), mapping reviewed by hand | see `07e` §2 |
+| MindOverMatter | `fd_photokin_light_1` | glimmer | 5 minutes | plasma |  | mod field | action (light in use; proposed) | REVIEWED BY HAND (07e §2): MANUALLY REVIEWED PROPOSAL | see `07e` §2 |
+| MindOverMatter | `fd_photokin_light_2` | glimmer | 15 minutes | plasma |  | mod field | action (proposed) | REVIEWED BY HAND (07e §2): MANUALLY REVIEWED PROPOSAL | see `07e` §2 |
+| MindOverMatter | `fd_photokin_light_3` | glimmer | 30 minutes | plasma |  | mod field | action (proposed) | REVIEWED BY HAND (07e §2): MANUALLY REVIEWED PROPOSAL | see `07e` §2 |
+| MindOverMatter | `fd_pyrokinetic_aura` | burning air | 1 seconds | gas | effect_pyrokinetic_aura_damage | mod field | action | REVIEWED BY HAND (07e §2): APPROVED category (Q14 #4 tactical fields), mapping reviewed by hand | see `07e` §2 |
+| MindOverMatter | `fd_pyrokinetic_heat` | overheated air | 20 minutes | gas |  | mod field | as above | REVIEWED BY HAND (07e §2): MANUALLY REVIEWED PROPOSAL | see `07e` §2 |
+| MindOverMatter | `fd_pyrokinetic_summon_heat_1` | heated air | 20 minutes | gas |  | mod field | action for spread and decay; world for the temperature effect | REVIEWED BY HAND (07e §2): MANUALLY REVIEWED PROPOSAL | see `07e` §2 |
+| MindOverMatter | `fd_pyrokinetic_summon_heat_2` | heated air | 20 minutes | gas |  | mod field | as above | REVIEWED BY HAND (07e §2): MANUALLY REVIEWED PROPOSAL | see `07e` §2 |
+| MindOverMatter | `fd_pyrokinetic_summon_heat_3` | heated air | 20 minutes | gas |  | mod field | as above | REVIEWED BY HAND (07e §2): MANUALLY REVIEWED PROPOSAL | see `07e` §2 |
+| MindOverMatter | `fd_pyrokinetic_summon_heat_4` | heated air | 20 minutes | gas |  | mod field | as above | REVIEWED BY HAND (07e §2): MANUALLY REVIEWED PROPOSAL | see `07e` §2 |
+| MindOverMatter | `fd_pyrokinetic_warmth` | heated air | 1 minutes | gas |  | mod field | as above | REVIEWED BY HAND (07e §2): MANUALLY REVIEWED PROPOSAL | see `07e` §2 |
+| MindOverMatter | `fd_radiation_aura` | glow | 2 seconds |  |  | mod field | action | REVIEWED BY HAND (07e §2): APPROVED category (Q14 #4 tactical fields), mapping reviewed by hand | see `07e` §2 |
+| MindOverMatter | `fd_tear_in_reality_temporary` | lingering distortion | 10 minutes |  |  | mod field | action | REVIEWED BY HAND (07e §2): MANUALLY REVIEWED PROPOSAL | see `07e` §2 |
+| My_Sweet_Cataclysm | `fd_gum_web` | flimsy gum webs |  | solid | gummed | mod field | action | REVIEWED BY HAND (07e §2): APPROVED category (Q14 #4 tactical fields), mapping reviewed by hand | see `07e` §2 |
+| TEST_DATA | `fd_bash_bothfield` |  |  |  |  | mod field | n/a (test fixture) | REVIEWED BY HAND (07e §2): MANUALLY REVIEWED PROPOSAL (test fixture) | see `07e` §2 |
+| TEST_DATA | `fd_bash_destroyfield` |  |  |  |  | mod field | n/a (test fixture) | REVIEWED BY HAND (07e §2): MANUALLY REVIEWED PROPOSAL (test fixture) | see `07e` §2 |
+| TEST_DATA | `fd_bash_hitfield` |  |  |  |  | mod field | n/a (test fixture) | REVIEWED BY HAND (07e §2): MANUALLY REVIEWED PROPOSAL (test fixture) | see `07e` §2 |
+| TEST_DATA | `fd_bash_nofield` | 1 |  |  |  | mod field | n/a (test fixture) | REVIEWED BY HAND (07e §2): MANUALLY REVIEWED PROPOSAL (test fixture) | see `07e` §2 |
+| TEST_DATA | `fd_marker1` | 1 |  |  |  | mod field | n/a (test fixture) | REVIEWED BY HAND (07e §2): MANUALLY REVIEWED PROPOSAL (test fixture) | see `07e` §2 |
+| TEST_DATA | `fd_marker2` | 1 |  |  |  | mod field | n/a (test fixture) | REVIEWED BY HAND (07e §2): MANUALLY REVIEWED PROPOSAL (test fixture) | see `07e` §2 |
+| TEST_DATA | `fd_short_halflife` | sparks | 1 turns | plasma |  | mod field | n/a (test fixture) | REVIEWED BY HAND (07e §2): MANUALLY REVIEWED PROPOSAL (test fixture) | see `07e` §2 |
+| TEST_DATA | `fd_test` | rashification | 2 minutes | gas | test_rash | mod field | n/a (test fixture) | REVIEWED BY HAND (07e §2): MANUALLY REVIEWED PROPOSAL (test fixture) | see `07e` §2 |
+| TEST_DATA | `fd_test_green_glow` | green glow | 30 minutes | plasma |  | mod field | n/a (test fixture) | REVIEWED BY HAND (07e §2): MANUALLY REVIEWED PROPOSAL (test fixture) | see `07e` §2 |
+| TEST_DATA | `test_fd_migration_new_id` | migrated |  |  |  | mod field | n/a (test fixture) | REVIEWED BY HAND (07e §2): MANUALLY REVIEWED PROPOSAL (test fixture) | see `07e` §2 |
+| TEST_DATA | `test_field` | test field |  |  |  | mod field | n/a (test fixture) | REVIEWED BY HAND (07e §2): MANUALLY REVIEWED PROPOSAL (test fixture) | see `07e` §2 |
+| Xedra_Evolved | `fd_acidic_mist` | greenish mist | 7 minutes | gas | acidic_mist | mod field | action | REVIEWED BY HAND (07e §2): APPROVED category (Q14 #4 tactical fields), mapping reviewed by hand | see `07e` §2 |
+| Xedra_Evolved | `fd_autumn_lost_fog` | obscuring fog | 12 minutes |  | blind,deaf | mod field | action | REVIEWED BY HAND (07e §2): APPROVED category (Q14 #4 tactical fields), mapping reviewed by hand | see `07e` §2 |
+| Xedra_Evolved | `fd_blood_karma` | karma splatter | 2 days | liquid |  | mod field | world (cleanup over days) | REVIEWED BY HAND (07e §2): MANUALLY REVIEWED PROPOSAL | see `07e` §2 |
+| Xedra_Evolved | `fd_dream_wound_shadow` | oily sheen |  |  |  | mod field | neutral (no half-life) | REVIEWED BY HAND (07e §2): MANUALLY REVIEWED PROPOSAL | see `07e` §2 |
+| Xedra_Evolved | `fd_emerald_poppy_pollen` | pollen cloud | 30 minutes | gas | ozmas_peace | mod field | action (in active areas) | REVIEWED BY HAND (07e §2): MANUALLY REVIEWED PROPOSAL | see `07e` §2 |
+| Xedra_Evolved | `fd_frozen_time` | frozen time | 1 seconds |  |  | mod field | UNRESOLVED | REVIEWED BY HAND (07e §2): UNRESOLVED | see `07e` §2 |
+| Xedra_Evolved | `fd_frozen_time_permanent` | stable frozen time |  |  |  | mod field | UNRESOLVED (permanent field) | REVIEWED BY HAND (07e §2): UNRESOLVED | see `07e` §2 |
+| Xedra_Evolved | `fd_kreck_death_debris` | starry fragments |  | gas |  | mod field | neutral (no half-life) | REVIEWED BY HAND (07e §2): MANUALLY REVIEWED PROPOSAL | see `07e` §2 |
+| Xedra_Evolved | `fd_mirrored` | rainbow glimmer |  |  |  | mod field | neutral (no half-life) | REVIEWED BY HAND (07e §2): MANUALLY REVIEWED PROPOSAL | see `07e` §2 |
+| Xedra_Evolved | `fd_obscuring_fog` | thick fog | 7 minutes |  |  | mod field | action | REVIEWED BY HAND (07e §2): APPROVED category (Q14 #4 tactical fields), mapping reviewed by hand | see `07e` §2 |
+| Xedra_Evolved | `fd_pollen_arvore_weaken` | pollen cloud | 10 minutes | gas | effect_pollen_arvore_weaken | mod field | action | REVIEWED BY HAND (07e §2): APPROVED category (Q14 #4 tactical fields), mapping reviewed by hand | see `07e` §2 |
+| Xedra_Evolved | `fd_powder_of_revelation` | floating powder | 30 seconds | gas | effect_xe_reveal_invisibility | mod field | action | REVIEWED BY HAND (07e §2): APPROVED category (Q14 #4 tactical fields), mapping reviewed by hand | see `07e` §2 |
+| Xedra_Evolved | `fd_salamander_heat` | heated air | 20 minutes | gas |  | mod field | action for spread and decay; world for the temperature effect | REVIEWED BY HAND (07e §2): MANUALLY REVIEWED PROPOSAL | see `07e` §2 |
+| Xedra_Evolved | `fd_shoggoth_dissolution` | spilled protoplasm | 1 days | liquid |  | mod field | world (cleanup over days) | REVIEWED BY HAND (07e §2): MANUALLY REVIEWED PROPOSAL | see `07e` §2 |
+| Xedra_Evolved | `fd_sylph_solid_fog` | solid fog | 999999999999 | gas |  | mod field | neutral (permanent) | REVIEWED BY HAND (07e §2): MANUALLY REVIEWED PROPOSAL | see `07e` §2 |
+| Xedra_Evolved | `fd_winter_magic_ice` | thin ice | 15 minutes |  | downed | mod field | action | REVIEWED BY HAND (07e §2): APPROVED category (Q14 #4 tactical fields), mapping reviewed by hand | see `07e` §2 |
+| Xedra_Evolved | `fd_xedra_dreamer_accelerated_time` | accelerated time | 2 seconds |  | effect_xedra_dreamer_accelerated_time | mod field | UNRESOLVED | REVIEWED BY HAND (07e §2): UNRESOLVED | see `07e` §2 |
+| aftershock_exoplanet | `afs_heat_drain_field` | cold air | 15 seconds | gas |  | mod field | action | REVIEWED BY HAND (07e §2): APPROVED category (Q14 #4 tactical fields), mapping reviewed by hand | see `07e` §2 |
+| aftershock_exoplanet | `fd_clairvoyant` | clairvoyance | 1 seconds | solid |  | mod field | action | REVIEWED BY HAND (07e §2): APPROVED category (Q14 #4 tactical fields), mapping reviewed by hand | see `07e` §2 |
+| aftershock_exoplanet | `fd_deco_mist` | mist | 5 seconds | gas |  | mod field | action (ambient, in active areas) | REVIEWED BY HAND (07e §2): MANUALLY REVIEWED PROPOSAL | see `07e` §2 |
+| aftershock_exoplanet | `fd_deco_mist_e` | mist | 5 seconds | gas |  | mod field | action (ambient) | REVIEWED BY HAND (07e §2): MANUALLY REVIEWED PROPOSAL | see `07e` §2 |
+| aftershock_exoplanet | `fd_elect_anomaly` | electrical anomaly | 20 turns | plasma |  | mod field | action | REVIEWED BY HAND (07e §2): APPROVED category (Q14 #4 tactical fields), mapping reviewed by hand | see `07e` §2 |
+| aftershock_exoplanet | `fd_foamcrete` | foamcrete |  | solid |  | mod field | neutral (no half-life) | REVIEWED BY HAND (07e §2): MANUALLY REVIEWED PROPOSAL | see `07e` §2 |
+| aftershock_exoplanet | `fd_hot_airAC` | air conditioner |  | gas |  | mod field | neutral (no half-life); temperature effect world | REVIEWED BY HAND (07e §2): MANUALLY REVIEWED PROPOSAL | see `07e` §2 |
+| aftershock_exoplanet | `fd_hot_airAC_temporary` | air conditioner | 120 seconds | gas |  | mod field | action for spread and decay; world for the temperature effect | REVIEWED BY HAND (07e §2): MANUALLY REVIEWED PROPOSAL | see `07e` §2 |
+| aftershock_exoplanet | `fd_migo_atmosphere` | foul-smelling air | 10 minutes | gas | migo_atmosphere | mod field | action (decay and spread); emitter per call | REVIEWED BY HAND (07e §2): APPROVED category (Q14 #4 tactical fields), mapping reviewed by hand | see `07e` §2 |
+| aftershock_exoplanet | `fd_rad_glimmer` | radiative glimmer | 1 turns | plasma |  | mod field | action | REVIEWED BY HAND (07e §2): APPROVED category (Q14 #4 tactical fields), mapping reviewed by hand | see `07e` §2 |
+| aftershock_exoplanet | `fd_toxic_dust` | toxic dust | 5 seconds | solid | poison | mod field | action | REVIEWED BY HAND (07e §2): APPROVED category (Q14 #4 tactical fields), mapping reviewed by hand | see `07e` §2 |
+| aftershock_exoplanet | `fd_toxic_foam` | toxic foam | 1 hours | solid | afs_badpoison,poison | mod field | action | REVIEWED BY HAND (07e §2): APPROVED category (Q14 #4 tactical fields), mapping reviewed by hand | see `07e` §2 |
+| desert_region | `fd_dust_storm` | gust of dust | 20 seconds | gas | dust_storm_blind,dust_storm_dust | mod field | action for the field; storm presence follows the weather EOC | REVIEWED BY HAND (07e §2): APPROVED category (Q14 #4 tactical fields), mapping reviewed by hand | see `07e` §2 |
+| other | `fd_null` | nothing |  |  |  | mod field | neutral (sentinel) | REVIEWED BY HAND (07e §2): MANUALLY REVIEWED PROPOSAL | see `07e` §2 |
 
 ## 2. Timed events (`timed_event_manager`, 20 types)
 
@@ -795,6 +799,8 @@ Part of `05_clock_classification_audit.md`. Source: upstream `5ade8a3`.
 
 ## 4. Countdown items (`countdown_interval` / `countdown_action`, 82)
 
+- **Update (`07e`):** the **21 mod countdown items** were reviewed by hand (`07e` §3): 17 armed explosives map to the approved fuse rule (Q10 #10), 4 are proposals. The 27 core long processes were re-checked (`07e` §5) and stay proposals (world).
+
 - **Mechanism, verified:** `countdown_point = calendar::turn + countdown_interval` (`item.cpp:183`, `iuse.cpp:3253`, `iuse_actor.cpp:384`). The item fires when `calendar::turn >= countdown_point` (`item.cpp:4832`).
 - **All countdowns are calendar-based.** At 5 h/day a 5 s grenade fuse would burn in about 1 real second unless it is moved to the action clock.
 
@@ -861,24 +867,24 @@ Part of `05_clock_classification_audit.md`. Source: upstream `5ade8a3`.
 | core | `tool_rocket_candy_act` |  | 30 seconds |  | short device (gas, smoke, flare, firecracker) | PROPOSED: action | proposed | tactical device, but not a fuse by name |
 | core | `tool_rocket_candy_primed` |  | 5 seconds |  | short device (gas, smoke, flare, firecracker) | PROPOSED: action | proposed | tactical device, but not a fuse by name |
 | core | `young_koji_active` |  | 4 days |  | long process (fermenting, curing, drying, growing) | PROPOSED: world | proposed | not covered; like item rot or crafting |
-| CrazyCataclysm | `granade_act` | active Granade |  | GRANADE_ACT | mod item | PROPOSED: review | proposed | mod item, not individually reviewed |
-| MMA | `ki_strike_scroll_act` | dragon hand scroll | 1 second | cast_spell | mod item | PROPOSED: review | proposed | mod item, not individually reviewed |
-| Magiclysm | `alchemist_bomb_act` | mana bomb (lit) |  | explosion | mod item | PROPOSED: review | proposed | mod item, not individually reviewed |
-| Magiclysm | `fading_embers_active` |  | 20 minutes |  | mod item | PROPOSED: review | proposed | mod item, not individually reviewed |
-| MindOverMatter | `grenade_anti_psi_act` | active null grenade | 5 seconds | cast_spell | mod item | PROPOSED: review | proposed | mod item, not individually reviewed |
-| MindOverMatter | `grenade_inferno_act` | active inferno grenade | 5 seconds | explosion | mod item | PROPOSED: review | proposed | mod item, not individually reviewed |
-| MindOverMatter | `grenade_inferno_makeshift_act` | active makeshift inferno grena | 5 seconds | explosion | mod item | PROPOSED: review | proposed | mod item, not individually reviewed |
-| MindOverMatter | `pyrokinetic_matrix_crystal_bomb_act` | destabilized pyrokinetic matri | 5 seconds | explosion | mod item | PROPOSED: review | proposed | mod item, not individually reviewed |
-| TEST_DATA | `test_transform_timed_baton` | test timed baton | 1 seconds | transform | mod item | PROPOSED: review | proposed | mod item, not individually reviewed |
-| Xedra_Evolved | `anathema_blood_catalyst_unready` |  | 4 days | message | mod item | PROPOSED: review | proposed | mod item, not individually reviewed |
-| Xedra_Evolved | `inventor_grenade_noise_emp_act` | inventor's noise EMP grenade | 70 seconds | explosion | mod item | PROPOSED: review | proposed | mod item, not individually reviewed |
-| Xedra_Evolved | `inventor_grenade_noise_expl_act` | inventor's noise grenade |  | explosion | mod item | PROPOSED: review | proposed | mod item, not individually reviewed |
-| Xedra_Evolved | `inventor_grenade_noise_fire_act` | inventor's noise fire grenade |  | explosion | mod item | PROPOSED: review | proposed | mod item, not individually reviewed |
-| Xedra_Evolved | `inventor_warp_grenade_act` | active netherium warp grenade | 5 seconds | cast_spell | mod item | PROPOSED: review | proposed | mod item, not individually reviewed |
-| Xedra_Evolved | `portable_dark_age_apct` | active EMP bomb |  | explosion | mod item | PROPOSED: review | proposed | mod item, not individually reviewed |
-| aftershock_exoplanet | `afs_HE_grenade_act` | active HE grenade |  | explosion | mod item | PROPOSED: review | proposed | mod item, not individually reviewed |
-| aftershock_exoplanet | `afs_demo_charge_act` | active demolition charge |  | explosion | mod item | PROPOSED: review | proposed | mod item, not individually reviewed |
-| aftershock_exoplanet | `afs_kaburaya_bomb_act` | armed Kabura-ya antipersonnel |  | explosion | mod item | PROPOSED: review | proposed | mod item, not individually reviewed |
-| aftershock_exoplanet | `afs_reactor_unstable` | unstable fusion reactor | 3 seconds | explosion | mod item | PROPOSED: review | proposed | mod item, not individually reviewed |
-| aftershock_exoplanet | `afs_toxic_grenade_act` | active neurotoxin grenade |  | explosion | mod item | PROPOSED: review | proposed | mod item, not individually reviewed |
-| aftershock_exoplanet | `grenade_cryo_act` | active cryo grenade |  | explosion | mod item | PROPOSED: review | proposed | mod item, not individually reviewed |
+| CrazyCataclysm | `granade_act` | active Granade |  | GRANADE_ACT | mod item | action | REVIEWED BY HAND (07e §3): APPROVED category (Q10 #10 fuses), mapping reviewed by hand | see `07e` §3 |
+| MMA | `ki_strike_scroll_act` | dragon hand scroll | 1 second | cast_spell | mod item | action | REVIEWED BY HAND (07e §3): MANUALLY REVIEWED PROPOSAL | see `07e` §3 |
+| Magiclysm | `alchemist_bomb_act` | mana bomb (lit) |  | explosion | mod item | action | REVIEWED BY HAND (07e §3): APPROVED category (Q10 #10 fuses), mapping reviewed by hand | see `07e` §3 |
+| Magiclysm | `fading_embers_active` |  | 20 minutes |  | mod item | action (in active areas) | REVIEWED BY HAND (07e §3): MANUALLY REVIEWED PROPOSAL | see `07e` §3 |
+| MindOverMatter | `grenade_anti_psi_act` | active null grenade | 5 seconds | cast_spell | mod item | action | REVIEWED BY HAND (07e §3): APPROVED category (Q10 #10 fuses), mapping reviewed by hand | see `07e` §3 |
+| MindOverMatter | `grenade_inferno_act` | active inferno grenade | 5 seconds | explosion | mod item | action | REVIEWED BY HAND (07e §3): APPROVED category (Q10 #10 fuses), mapping reviewed by hand | see `07e` §3 |
+| MindOverMatter | `grenade_inferno_makeshift_act` | active makeshift inferno grena | 5 seconds | explosion | mod item | action | REVIEWED BY HAND (07e §3): APPROVED category (Q10 #10 fuses), mapping reviewed by hand | see `07e` §3 |
+| MindOverMatter | `pyrokinetic_matrix_crystal_bomb_act` | destabilized pyrokinetic matri | 5 seconds | explosion | mod item | action | REVIEWED BY HAND (07e §3): APPROVED category (Q10 #10 fuses), mapping reviewed by hand | see `07e` §3 |
+| TEST_DATA | `test_transform_timed_baton` | test timed baton | 1 seconds | transform | mod item | n/a (test fixture) | REVIEWED BY HAND (07e §3): MANUALLY REVIEWED PROPOSAL (test fixture) | see `07e` §3 |
+| Xedra_Evolved | `anathema_blood_catalyst_unready` |  | 4 days | message | mod item | world | REVIEWED BY HAND (07e §3): MANUALLY REVIEWED PROPOSAL | see `07e` §3 |
+| Xedra_Evolved | `inventor_grenade_noise_emp_act` | inventor's noise EMP grenade | 70 seconds | explosion | mod item | action | REVIEWED BY HAND (07e §3): APPROVED category (Q10 #10 fuses), mapping reviewed by hand | see `07e` §3 |
+| Xedra_Evolved | `inventor_grenade_noise_expl_act` | inventor's noise grenade |  | explosion | mod item | action | REVIEWED BY HAND (07e §3): APPROVED category (Q10 #10 fuses), mapping reviewed by hand | see `07e` §3 |
+| Xedra_Evolved | `inventor_grenade_noise_fire_act` | inventor's noise fire grenade |  | explosion | mod item | action | REVIEWED BY HAND (07e §3): APPROVED category (Q10 #10 fuses), mapping reviewed by hand | see `07e` §3 |
+| Xedra_Evolved | `inventor_warp_grenade_act` | active netherium warp grenade | 5 seconds | cast_spell | mod item | action | REVIEWED BY HAND (07e §3): APPROVED category (Q10 #10 fuses), mapping reviewed by hand | see `07e` §3 |
+| Xedra_Evolved | `portable_dark_age_apct` | active EMP bomb |  | explosion | mod item | action | REVIEWED BY HAND (07e §3): APPROVED category (Q10 #10 fuses), mapping reviewed by hand | see `07e` §3 |
+| aftershock_exoplanet | `afs_HE_grenade_act` | active HE grenade |  | explosion | mod item | action | REVIEWED BY HAND (07e §3): APPROVED category (Q10 #10 fuses), mapping reviewed by hand | see `07e` §3 |
+| aftershock_exoplanet | `afs_demo_charge_act` | active demolition charge |  | explosion | mod item | action | REVIEWED BY HAND (07e §3): APPROVED category (Q10 #10 fuses), mapping reviewed by hand | see `07e` §3 |
+| aftershock_exoplanet | `afs_kaburaya_bomb_act` | armed Kabura-ya antipersonnel |  | explosion | mod item | action | REVIEWED BY HAND (07e §3): APPROVED category (Q10 #10 fuses), mapping reviewed by hand | see `07e` §3 |
+| aftershock_exoplanet | `afs_reactor_unstable` | unstable fusion reactor | 3 seconds | explosion | mod item | action | REVIEWED BY HAND (07e §3): APPROVED category (Q10 #10 fuses), mapping reviewed by hand | see `07e` §3 |
+| aftershock_exoplanet | `afs_toxic_grenade_act` | active neurotoxin grenade |  | explosion | mod item | action | REVIEWED BY HAND (07e §3): APPROVED category (Q10 #10 fuses), mapping reviewed by hand | see `07e` §3 |
+| aftershock_exoplanet | `grenade_cryo_act` | active cryo grenade |  | explosion | mod item | action | REVIEWED BY HAND (07e §3): APPROVED category (Q10 #10 fuses), mapping reviewed by hand | see `07e` §3 |

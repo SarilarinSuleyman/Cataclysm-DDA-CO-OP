@@ -457,3 +457,7 @@
 - Fixture drift when moving the pinned upstream commit: regenerate the fixtures and re-baseline P1-0.
 - Prototypes may grow into products. Mitigation: no merge to `master` in Phase 1, and Phase 2 re-implements cleanly where needed.
 - ~~Prototype work depends on answers to Q1–Q6.~~ All answered (reconciliation §G). The only remaining external dependency is the EOS portal (P1-7).
+- **Input for later phases from `07e` (no work started):**
+  - The clock step must cover the default-plus-override mapping proposed for monster injuries (`07e` §4.1).
+  - Long countdown processes already run on calendar time and are caught up on load; only the fuses need an action-clock base (`07e` §5).
+  - The networking design must handle the avatar-only code paths and the shared global or dimension state listed in `07e` §6.
