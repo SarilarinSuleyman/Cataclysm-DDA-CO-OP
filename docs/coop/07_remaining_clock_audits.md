@@ -451,3 +451,51 @@ Each item has five parts: vanilla behaviour, proposed clock, why, consequences, 
 | EOCs | Q14 #8: by purpose, not interval; provisional default action | **0 of 1,508 rows (484 recurring, 1,024 delayed uses) reviewed by hand**; all provisional |
 | Short tactical devices | Q14 #9: action | approved |
 | Long countdown processes | — | manually reviewed proposal: world (27 core) |
+
+---
+
+## 9. Manual audits after Q15 (read-only; progress and remaining counts)
+
+### 9.1 Mod effects: Magiclysm, MindOverMatter, Xedra Evolved (`07c_mod_effect_review.md`)
+
+| Mod | Effect types | APPROVED category (mapping reviewed) | Manually reviewed proposal | UNRESOLVED |
+|---|---|---|---|---|
+| Magiclysm | 204 | see `07c` | see `07c` | see `07c` |
+| MindOverMatter | 302 | see `07c` | see `07c` | see `07c` |
+| Xedra Evolved | 461 unique (467 rows, 6 duplicate definitions) | see `07c` | see `07c` | see `07c` |
+| **Total** | **967** | **454** | **450** | **63** |
+
+- **Evidence per entry:** definition plus every application site with its duration.
+- **Principles and owner flags** are in `07c`:
+  - buff clock follows what it is measured against
+  - maintained powers are neutral
+  - carriers are neutral
+  - time-manipulation powers are unresolved
+  - long light sources
+  - asymmetric monster and player debuffs
+  - long combat self-buffs
+- **Still provisional (default action), not reviewed:** **185 effect types in 18 other mods** (Aftershock 64, BombasticPerks 36, XedraWood 21, Sky_Island 14, TEST_DATA 12, Isolation-Protocol 10, Limb_WIP 5, Perk_melee 4, DinoMod 4, classic_zombies 3, desert_region 3, deadly_bites 2, hunvre 2, CrazyCataclysm 1, Defense_Mode 1, My_Sweet_Cataclysm 1, No_Hope 1, TropiCataclysm 1).
+- **The mod-effect audit is not complete.**
+
+### 9.2 EOCs (`07d_eoc_review.md`)
+
+| Set | Reviewed by hand | APPROVED category (mapping reviewed) | Manually reviewed proposal | UNRESOLVED |
+|---|---|---|---|---|
+| Recurring EOCs | **484 of 484** | 147 | 335 (of which 70 polls) | 2 |
+| Delayed uses (`time_in_future`) | **1,024 of 1,024** (737 groups) | 147 uses | 857 uses (of which 184 immediate deferrals, 65 polls) | 20 uses |
+
+- **Unreviewed EOCs: 0.**
+- **Flags for owner decision** (`07d`):
+  - the maintained-power upkeep clock rule
+  - Sky Island expedition timers
+  - Xedra time-manipulation EOCs
+  - encounter-pacing timers
+  - regeneration traits that stop bleeding
+
+### 9.3 Still open across the audit (not reviewed by hand yet)
+
+- **185 effect types** in other mods (§9.1).
+- **75 mod field types** (`05b` §1) and **21 mod countdown items** (`05b` §4, `07b` §3): still AUTO PRE-CLASSIFIED, PROVISIONAL (default action).
+- **Core:**
+  - 54 effect types UNRESOLVED (`07a`), including the **12 monster injuries and 8 internal helpers** that must be reviewed through their callers (Q15 #5)
+  - 129 core effects and 27 long countdown processes are manually reviewed proposals awaiting approval

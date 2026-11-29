@@ -274,3 +274,13 @@ Full record, review and open points: `06_combat_mode_design.md`.
   - The per-application effect clock is approved, to be documented and tested.
   - Monster injuries and internal helpers stay unresolved.
   - The manual mod-effect and EOC audits are authorised (read-only).
+- **Q15 audit results (`07` §9, `07c`, `07d`):**
+  - 967 mod effect types (Magiclysm, MindOverMatter, Xedra Evolved) and all EOCs were reviewed by hand by purpose.
+  - New owner decisions are needed (`07c`, `07d` flags):
+    - the upkeep clock rule for maintained powers
+    - Xedra time-manipulation powers
+    - Sky Island expedition timers
+    - long light sources
+    - asymmetric player and monster debuffs
+    - encounter pacing
+    - regeneration traits that stop bleeding

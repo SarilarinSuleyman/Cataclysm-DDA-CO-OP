@@ -483,3 +483,4 @@ The first proposed table (2026-11-29, before Q10) is replaced by §6.3 B above. 
 - **Per-application clock override:** approved, to be documented and tested before implementation (`07` §7.2).
 - **Monster injuries and internal helpers:** unresolved pending a caller review.
 - The read-only manual audits of mod effects (Magiclysm → MindOverMatter → Xedra Evolved) and EOCs (by purpose) are authorised. Results: `07c_mod_effect_review.md`, `07d_eoc_review.md`.
+- **Q15 audit progress (`07` §9):** the manual mod-effect review (Magiclysm, MindOverMatter, Xedra Evolved: 967 effect types) and the manual EOC review (484 recurring and 1,024 delayed uses) are done, in `07c` and `07d`. 185 effect types in other mods, 75 mod fields and 21 mod countdown items remain provisional. Proposals and flags await owner review; **nothing in them is approved by the review itself**.
