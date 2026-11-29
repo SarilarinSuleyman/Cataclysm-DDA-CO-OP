@@ -162,7 +162,8 @@ TEST_CASE( "coop_per_tick_creatures_keep_monster_speed", "[coop_players]" )
         for( int i = 0; i < 20; ++i ) {
             const int dx = i < 10 ? 9 : -9;
             const int dy = ( i % 10 ) * 2 - 9;
-            zombies.push_back( &spawn_test_monster( "mon_zombie", u.pos_bub() + tripoint_rel_ms( dx, dy, 0 ) ) );
+            zombies.push_back( &spawn_test_monster( "mon_zombie", u.pos_bub() + tripoint_rel_ms( dx, dy,
+                                                    0 ) ) );
         }
         std::vector<int> start;
         for( monster *z : zombies ) {

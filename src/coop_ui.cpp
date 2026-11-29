@@ -12,9 +12,9 @@ namespace coop_ui
 namespace
 {
 
-std::array<std::vector<ui_request>, coop_players::max_players + 1> &inboxes()
+std::array < std::vector<ui_request>, coop_players::max_players + 1 > &inboxes()
 {
-    static std::array<std::vector<ui_request>, coop_players::max_players + 1> b;
+    static std::array < std::vector<ui_request>, coop_players::max_players + 1 > b;
     return b;
 }
 

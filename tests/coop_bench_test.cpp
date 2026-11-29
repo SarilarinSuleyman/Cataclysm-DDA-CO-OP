@@ -213,7 +213,8 @@ bool random_free_tile( tripoint_bub_ms &out, int min_dist, int max_dist )
     creature_tracker &creatures = get_creature_tracker();
     const tripoint_bub_ms center = get_avatar().pos_bub();
     for( int attempt = 0; attempt < 200; ++attempt ) {
-        const tripoint_bub_ms p = center + point_rel_ms( rng( -max_dist, max_dist ), rng( -max_dist, max_dist ) );
+        const tripoint_bub_ms p = center + point_rel_ms( rng( -max_dist, max_dist ), rng( -max_dist,
+                                  max_dist ) );
         if( !here.inbounds( p ) || rl_dist( p, center ) < min_dist ) {
             continue;
         }
@@ -410,7 +411,8 @@ void write_csv( const bench_config &cfg, const std::string &fixture_name,
     // Long format: one row per (turn, metric).
     out << "run,fixture,turn,metric,us\n";
     for( const turn_sample &s : samples ) {
-        const std::string prefix = cfg.run_label + "," + fixture_name + "," + std::to_string( s.turn ) + ",";
+        const std::string prefix = cfg.run_label + "," + fixture_name + "," + std::to_string(
+                                       s.turn ) + ",";
         out << prefix << "wall," << s.wall_us << "\n";
         out << prefix << "compute," << s.compute_us << "\n";
         for( const auto &[phase, us] : s.phases ) {
@@ -962,7 +964,8 @@ bool setup_mp_scene( const mp_scene &sc, int players, mp_players &out, std::stri
         // Find a free, passable spot near the intended one (towns have walls).
         bool found = false;
         for( const tripoint_bub_ms &q : here.points_in_radius( p, 6 ) ) {
-            if( here.passable( q ) && get_creature_tracker().creature_at( q ) == nullptr && !here.veh_at( q ) ) {
+            if( here.passable( q ) && get_creature_tracker().creature_at( q ) == nullptr &&
+                !here.veh_at( q ) ) {
                 p = q;
                 found = true;
                 break;
@@ -1120,7 +1123,8 @@ void run_mp_scene( const bench_config &cfg, const mp_scene &sc )
       << " p99=" << percentile( turn_compute, 99 ) << " max=" << percentile( turn_compute, 100 )
       << " over_turn_budget=" << over_turn_budget << "\n"
       << "  world_only_us_per_action_turn mean=" << ( turns ? std::accumulate( world_only_us.begin(),
-              world_only_us.end(), uint64_t( 0 ) ) / turns : 0 ) << " max=" << percentile( world_only_us, 100 ) << "\n"
+              world_only_us.end(), uint64_t( 0 ) ) / turns : 0 ) << " max=" << percentile( world_only_us,
+                      100 ) << "\n"
       << "  tick_us mean=" << ( tick_work.empty() ? 0 : tick_sum / tick_work.size() ) << " p99=" <<
       percentile( tick_work, 99 ) << " max=" << percentile( tick_work, 100 ) << " ticks=" <<
       tick_work.size() << " over_tick_budget=" << over_tick_budget << "\n"
@@ -1130,7 +1134,8 @@ void run_mp_scene( const bench_config &cfg, const mp_scene &sc )
       << "  player_cpu_us_per_turn total=" << ( turns ? player_us / turns : 0 ) << " per_extra_player="
       << ( turns && players > 1 ? player_us / turns / ( players - 1 ) : 0 ) << " host_actions=" <<
       st.player_actions << " other_actions=" << pst.actions << "\n"
-      << "  rss_kb before=" << mem_before.rss << " after=" << mem_after.rss << " peak=" << mem_after.peak <<
+      << "  rss_kb before=" << mem_before.rss << " after=" << mem_after.rss << " peak=" << mem_after.peak
+      <<
       "\n"
       << "  top_phases_us_per_turn:";
     std::vector<std::pair<uint64_t, std::string>> top;
@@ -1238,7 +1243,8 @@ TEST_CASE( "coop_determinism", "[.][coop_determinism]" )
     coop_clock::reset();
     const int monsters_start = count_world().monsters;
     std::ostringstream o;
-    o << "[coop_determinism] ai=" << ( per_tick ? "tick" : "turn" ) << " seed=20261128 turns=" << turns <<
+    o << "[coop_determinism] ai=" << ( per_tick ? "tick" : "turn" ) << " seed=20261128 turns=" << turns
+      <<
       "\n  digests:";
     for( int i = 1; i <= turns; ++i ) {
         get_avatar().set_all_parts_hp_to_max();
