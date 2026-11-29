@@ -30,7 +30,7 @@
 | 6 | Bounded input backlog, no stale actions | **Done.** Buffer of 4 (newest wins), 3-turn expiry, rate limit, flood cut-off; tests for slow, fast and hostile clients. |
 | 7 | Host/client state consistent | **Done.** Tests compare every client's players and monsters with the host after each step. |
 | 8 | P1-1 to P1-4 tests pass | **Done.** 39 co-op test cases pass on many seeds (§12). |
-| 9 | No new unexplained upstream regressions | FULL_SUITE_P15 |
+| 9 | No new unexplained upstream regressions | **Done.** Full suite: only the 4 known upstream failures (§12). |
 | 10 | Bot simulation vs human play kept apart | See §10. **Two CDDA game windows playing together is not possible yet.** One real game plus a minimal terminal client is. |
 
 **Bug fixed on the way (in P1-1 code):**
@@ -366,7 +366,7 @@ Not done: ranged combat, a targeting UI, martial-arts interactions beyond what `
 | `[coop_p15],[coop_p14],[coop_p13],[coop_players],[coop_clock]`, seeds 20261129, 7, 99 | all passed: 39 test cases (2,546–2,593 assertions) |
 | `[coop_p15]`, seeds 11–15 | all passed (15 cases each) |
 | Zombie, death, melee and TCP tests, seeds 1–8 | all passed |
-| Full upstream suite, seed 20261201 | FULL_SUITE_P15_DETAIL |
+| Full upstream suite, seed 20261201 (`./tests/cata_test --rng-seed 20261201`) | **2,309 test cases: 2,305 passed, 4 failed** (34,174,262 of 34,174,269 assertions; 29 min 29 s). 2,309 = P1-4's 2,294 + the 15 new P1-5 cases. The 4 failures are the known order- and seed-dependent upstream ones: `memorials`, `available_reloadables`, `monster_speed_description`, `achievements_tracker` (same list as the P1-1 to P1-4 gates). **No new failure.** |
 
 **Test fix during P1-5 (not a code fix):**
 - The melee test first sent a swing every two turns.
