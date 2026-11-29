@@ -14,7 +14,7 @@ Branch `proto/p1-2-multiplayer-simulation`, based on `336baa6` (P1-1 plus the 4-
 |---|---|
 | Can 2–4 player characters be simulated in one CDDA world without NPC AI? | **Yes, measured.** Players 2–4 are `npc` objects registered with `coop_players`. `monmove()` skips their AI and they get Character upkeep plus scripted intents. Test: `coop_players_are_driven_by_intents_not_npc_ai`. |
 | Direct CPU cost per extra player | **Measured: 0.07–0.52 ms per game turn** (`coop_player_intents` + `coop_player_upkeep` timers) in all 10 scenes, 2 AI models and 3 world speeds. Highest in G_dense_zombies (combat among 200 zombies). |
-| Does 4 players fit the real-time budget at 1, 5 and 24 h/day? | **Measured for these scripted scenes: yes, with margin.** No slips in any of 180 cells. Worst turn 226 ms (turn model) and 296 ms (per-tick model), against a 1,000 ms budget per action turn. Late ticks were rare and bounded (worst 124 ms, never past the 250 ms catch-up window). §4 also has the 60 s long runs. **This is not a 4-player feasibility claim for real play.** The scripts are simple, there is one shared bubble, and there are no network, UI or save costs (§9). |
+| Does 4 players fit the real-time budget at 1, 5 and 24 h/day? | **Measured for these scripted scenes: yes, with margin on CPU.** No slips in any of 180 matrix cells and 40 long-run cells. Worst turn 267 ms (per-turn model) and 444 ms (per-tick model), against a 1,000 ms budget per action turn. The tight spot is tick lateness in the NPC-heavy scene: worst 166 ms (per-turn) against the 250 ms catch-up window, so less than 2× headroom. **This is not a 4-player feasibility claim for real play.** The scripts are simple, there is one shared bubble, and there are no network, UI or save costs (§9). |
 | Per-tick monster/NPC experiment | **Measured: do not adopt as is.** It costs 2.2× (monsters) to 4.9× (NPCs) more CPU, because waiting creatures re-plan on every tick, and it changes outcomes (§5). The per-turn model stays the default. The option stays off. |
 | Action/world-time separation (Q7) | **P1-1's clock supports it structurally. P1-2 implemented it only in the benchmark** (action pace 1:1 plus S−1 "world-only turns" per action turn). Game code is unchanged for it. Main blocker: `calendar::once_every()` (§6). |
 | Independent player areas | **Not implemented (assessment only).** Blockers are ranked in §8. The group-centred bubble (Q4) is also not implemented. |
@@ -174,7 +174,37 @@ Includes the world-only turns. Budget 1,000 ms.
 
 ### 4.5 Long runs (60 s per scene)
 
-LONG_RUNS_PLACEHOLDER
+61 action turns per cell (60 real s), so 61 × 23 = 1,403 world-only turns at 1 h/day. Same seed and method as §3; all four logs show J_town as the same 141-monster/11-vehicle town. Cell format: **mean / p99 / max** (with n = 61, p99 is the maximum) turn compute in ms · late ticks > 10 ms · slips.
+
+| scene | 1 p, 1 h, per-turn | 4 p, 1 h, per-turn | 4 p, 24 h, per-turn | 4 p, 1 h, per-tick |
+|---|---|---|---|---|
+| A_idle | 2.2 / 7.0 / 7.0 · 0 · 0 | 9.1 / 20.5 / 20.5 · 0 · 0 | 2.5 / 14.4 / 14.4 · 0 · 0 | 9.6 / 20.9 / 20.9 · 1 · 0 |
+| B_walk | 5.8 / 17.0 / 17.0 · 0 · 0 | 12.4 / 20.5 / 20.5 · 0 · 0 | 5.8 / 10.9 / 10.9 · 0 · 0 | 14.4 / 39.7 / 39.7 · 0 · 0 |
+| C_combat | 5.6 / 35.3 / 35.3 · 0 · 0 | 12.0 / 39.6 / 39.6 · 0 · 0 | 5.4 / 34.1 / 34.1 · 0 · 0 | 18.9 / 58.3 / 58.3 · 0 · 0 |
+| D_mixed_actions | 5.0 / 44.5 / 44.5 · 0 · 0 | 12.2 / 39.7 / 39.7 · 0 · 0 | 5.8 / 34.2 / 34.2 · 0 · 0 | 18.0 / 52.4 / 52.4 · 0 · 0 |
+| E_grouped | 9.2 / 72.8 / 72.8 · 0 · 0 | 13.4 / 27.1 / 27.1 · 0 · 0 | 7.7 / 36.3 / 36.3 · 0 · 0 | 22.3 / 134.7 / 134.7 · 1 · 0 |
+| F_separated | 7.6 / 60.1 / 60.1 · 0 · 0 | 13.8 / 43.3 / 43.3 · 0 · 0 | 7.1 / 30.1 / 30.1 · 0 · 0 | 20.0 / 50.3 / 50.3 · 0 · 0 |
+| G_dense_zombies | 13.3 / 191.7 / 191.7 · 2 · 0 | 18.4 / 38.0 / 38.0 · 1 · 0 | 11.6 / 40.7 / 40.7 · 0 · 0 | 31.2 / 69.8 / 69.8 · 0 · 0 |
+| H_npc_heavy | 31.5 / 166.4 / 166.4 · 1 · 0 | 42.6 / 267.3 / 267.3 · 2 · 0 | 30.6 / 248.0 / 248.0 · 2 · 0 | 172.6 / 444.4 / 444.4 · 2 · 0 |
+| I_mixed_scene | 40.9 / 222.9 / 222.9 · 1 · 0 | 38.0 / 109.9 / 109.9 · 1 · 0 | 32.5 / 99.4 / 99.4 · 0 · 0 | 63.6 / 139.2 / 139.2 · 0 · 0 |
+| J_town | 16.1 / 52.5 / 52.5 · 0 · 0 | 26.2 / 73.3 / 73.3 · 0 · 0 | 20.0 / 57.2 / 57.2 · 0 · 0 | 33.3 / 83.1 / 83.1 · 0 · 0 |
+
+- **Slips: 0 in all 40 long cells.**
+- **Worst turns:**
+  - per-turn model: 267 ms (H_npc_heavy, 4 players, 1 h/day)
+  - per-tick model: 444 ms (H_npc_heavy, 4 players, 1 h/day)
+  - both inside the 1,000 ms budget per action turn
+- **Worst tick lateness:** 166.5 ms (per-turn) and 173.8 ms (per-tick), both in H_npc_heavy, both inside the 250 ms catch-up window. That is less than 2× headroom: an NPC-heavy scene with roughly 1.5× the cost would start slipping.
+- **4 players against 1 player at 1 h/day (per-turn):**
+  - +3.5–7 ms mean in monster-free and monster scenes; H_npc_heavy +11 ms, J_town +10 ms
+  - most of it is world-only body upkeep for the extra players (§4.2)
+  - the means for E/F/G/I with 4 players are close to or below the 1-player means, because the host's world diverges (monster spawns on map shifts, e.g. E 100→117 with 1 player)
+- **4 players at 24 h/day against 1 h/day (per-turn):**
+  - the difference is the world-only work: about 5–7 ms per action turn at 1 h/day
+  - the action-paced work is the same
+- **Per-tick against per-turn (4 players, 1 h/day):**
+  - higher mean in every scene with creatures: 1.4–1.7× for monster scenes, 4× for H_npc_heavy
+  - consistent with §5
 
 ### 4.6 Flag-off comparison with P1-0/P1-1
 
