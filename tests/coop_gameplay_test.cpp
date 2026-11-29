@@ -113,9 +113,15 @@ struct play_fixture {
             const avatar &u = get_avatar();
             npc &guy = spawn_npc( u.pos_bub().xy() + offsets[slot - 2], "test_talker" );
             guy.set_attitude( NPCATT_NULL );
-            if( speeds.count( slot ) ) {
-                guy.set_speed_base( speeds[slot] );
-            }
+            // The template randomises traits, stats and gear, which changes
+            // move costs with the RNG state left by earlier tests: start
+            // from a clean, deterministic character.
+            // clear_character() also moves the character (onto the avatar's
+            // tile in this setup): put it back where it was spawned.
+            const tripoint_abs_ms spawned = guy.pos_abs();
+            clear_character( guy );
+            guy.setpos( spawned, false );
+            guy.set_speed_base( speeds.count( slot ) ? speeds[slot] : 100 );
             return &guy;
         };
     }
@@ -370,6 +376,10 @@ TEST_CASE( "coop_p15_players_move_independently", "[coop_p15]" )
     for( int i = 0; i < remote; ++i ) {
         bot_client &c = *s.clients[i];
         CAPTURE( c.slot );
+        for( const input_result_msg &r : c.results ) {
+            CAPTURE( r.seq, static_cast<int>( r.status ), static_cast<int>( r.reason ) );
+            CHECK( r.status == input_status::applied );
+        }
         CHECK( c.count( input_status::applied ) == 4 );
         CHECK( character_of( c ).pos_abs() == expected[i] );
         CHECK( result_pos( c.results.back() ) == expected[i] );
