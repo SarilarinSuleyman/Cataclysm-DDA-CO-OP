@@ -735,6 +735,7 @@ bytes encode( const state_msg &m )
         w.i32( p.hp );
         w.i32( p.moves );
         w.i32( p.hp_max );
+        w.str( p.name );
     }
     const size_t nm = std::min( m.monsters.size(), max_list );
     w.u8( static_cast<uint8_t>( nm ) );
@@ -758,6 +759,13 @@ bytes encode( const state_msg &m )
         w.u8( static_cast<uint8_t>( ni ) );
         for( size_t i = 0; i < ni; ++i ) {
             w.str( m.self->items[i] );
+        }
+        const size_t np = std::min( m.self->parts.size(), max_list );
+        w.u8( static_cast<uint8_t>( np ) );
+        for( size_t i = 0; i < np; ++i ) {
+            w.str( m.self->parts[i].id );
+            w.i32( m.self->parts[i].hp );
+            w.i32( m.self->parts[i].hp_max );
         }
     }
     const bool view_ok = m.view_w <= max_view_size && m.view_h <= max_view_size &&
@@ -815,6 +823,7 @@ std::optional<msg_type> peek_type( const bytes &frame )
         case msg_type::input_result:
         case msg_type::state:
         case msg_type::ui_request:
+        case msg_type::map_chunk:
             return static_cast<msg_type>( frame[0] );
     }
     return std::nullopt;
@@ -830,7 +839,7 @@ std::optional<hello_msg> decode_hello( const bytes &frame )
     m.name = r.str();
     m.token = r.str();
     m.flags = r.u8();
-    if( !r.done() || ( m.flags & ~hello_want_view ) != 0 ) {
+    if( !r.done() || ( m.flags & ~hello_flags_mask ) != 0 ) {
         return std::nullopt;
     }
     return m;
@@ -920,6 +929,7 @@ std::optional<state_msg> decode_state( const bytes &frame )
         p.hp = r.i32();
         p.moves = r.i32();
         p.hp_max = r.i32();
+        p.name = r.str();
         if( p.slot < 1 || p.slot > 4 ) {
             return std::nullopt;
         }
@@ -955,6 +965,17 @@ std::optional<state_msg> decode_state( const bytes &frame )
         }
         for( size_t i = 0; i < ni && r.ok; ++i ) {
             me.items.push_back( r.str() );
+        }
+        const size_t np = r.u8();
+        if( np > max_list ) {
+            return std::nullopt;
+        }
+        for( size_t i = 0; i < np && r.ok; ++i ) {
+            self_state::part pt;
+            pt.id = r.str();
+            pt.hp = r.i32();
+            pt.hp_max = r.i32();
+            me.parts.push_back( pt );
         }
         m.self = me;
     }
@@ -999,6 +1020,67 @@ std::optional<ui_answer_msg> decode_ui_answer( const bytes &frame )
     m.request_id = r.u32();
     m.value = r.i32();
     if( !r.done() ) {
+        return std::nullopt;
+    }
+    return m;
+}
+
+bytes encode( const map_chunk_msg &m )
+{
+    writer w( msg_type::map_chunk );
+    w.i32( m.x );
+    w.i32( m.y );
+    w.i32( m.z );
+    const bool known = m.known && m.tiles.size() == static_cast<size_t>( chunk_size * chunk_size ) &&
+                       m.items.size() <= 255;
+    w.boolean( known );
+    if( known ) {
+        w.u8( static_cast<uint8_t>( m.items.size() ) );
+        for( const std::string &it : m.items ) {
+            w.str( it );
+        }
+        for( const chunk_tile &t : m.tiles ) {
+            w.u16( t.ter );
+            w.u16( t.furn );
+            w.u16( t.trap );
+            w.u16( t.field );
+            w.u8( t.field_intensity );
+            w.u8( t.item );
+            w.boolean( t.more_items );
+        }
+    }
+    return w.b;
+}
+
+std::optional<map_chunk_msg> decode_map_chunk( const bytes &frame )
+{
+    reader r( frame, msg_type::map_chunk );
+    map_chunk_msg m;
+    m.x = r.i32();
+    m.y = r.i32();
+    m.z = r.i32();
+    m.known = r.boolean();
+    if( m.known ) {
+        const size_t n = r.u8();
+        for( size_t i = 0; i < n && r.ok; ++i ) {
+            m.items.push_back( r.str() );
+        }
+        for( int i = 0; i < chunk_size * chunk_size && r.ok; ++i ) {
+            chunk_tile t;
+            t.ter = r.u16();
+            t.furn = r.u16();
+            t.trap = r.u16();
+            t.field = r.u16();
+            t.field_intensity = r.u8();
+            t.item = r.u8();
+            t.more_items = r.boolean();
+            if( t.item > m.items.size() ) {
+                return std::nullopt;
+            }
+            m.tiles.push_back( t );
+        }
+    }
+    if( !r.done() || m.z < -10 || m.z > 10 ) {
         return std::nullopt;
     }
     return m;

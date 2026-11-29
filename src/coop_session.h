@@ -44,6 +44,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <tuple>
 #include <vector>
 
 #include "coop_net.h"
@@ -87,6 +88,10 @@ struct host_config {
     size_t max_monsters = 64;
     // Local glyph view radius for clients that ask for it (hello_want_view).
     int view_radius = 10;
+    // ---- map sync (P1-6, in-game client) ----
+    // Submaps around a map-syncing client's character sent as map chunks
+    // (radius in submaps: 4 = 9 x 9 submaps = 108 x 108 tiles).
+    int map_radius_sm = 4;
     // Required handshake values; empty means "use the local value".
     std::string build;
     std::string content_hash;
@@ -147,6 +152,9 @@ class host_session
             uint64_t state_bytes = 0;
             uint64_t state_build_us = 0;
             uint64_t execute_us = 0;
+            uint64_t chunks_sent = 0;
+            uint64_t chunk_bytes = 0;
+            uint64_t map_sync_us = 0;
             uint64_t results_sent = 0;
             uint64_t states_sent = 0;
             uint64_t ui_requests_sent = 0;
@@ -206,6 +214,9 @@ class bot_client
         uint64_t states_received = 0;
         uint64_t malformed = 0;
         std::vector<coop_net::ui_request_msg> ui_requests;
+        // Map chunks received (hello_want_map), latest per submap.
+        std::map<std::tuple<int, int, int>, coop_net::map_chunk_msg> chunks;
+        uint64_t chunks_received = 0;
         // Send-to-result latency per answered input, microseconds.
         std::vector<int64_t> latency_us;
 

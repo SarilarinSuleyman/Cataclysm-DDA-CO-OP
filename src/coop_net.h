@@ -129,7 +129,9 @@ class tcp_client_transport : public transport
 
 // Version 2 (P1-5): more input actions, result reasons, monsters, private
 // self state and an optional local view in the state message.
-constexpr uint16_t protocol_version = 2;
+// Version 3 (P1-6): player names, per-body-part HP in the self state and
+// map chunks for the in-game client.
+constexpr uint16_t protocol_version = 3;
 // Upper bound for one frame; larger frames are malformed.
 constexpr size_t max_frame_size = 64 * 1024;
 
@@ -145,6 +147,7 @@ enum class msg_type : uint8_t {
     input_result = 22,
     state = 23,
     ui_request = 24,
+    map_chunk = 25,
 };
 
 // Every action that targets a tile names it as a direction (dx, dy in -1..1)
@@ -201,6 +204,8 @@ constexpr uint8_t max_result_reason = 23;
 
 // hello flags
 constexpr uint8_t hello_want_view = 1;     // send a local glyph view in state
+constexpr uint8_t hello_want_map = 2;      // send map chunks (in-game client)
+constexpr uint8_t hello_flags_mask = hello_want_view | hello_want_map;
 
 struct hello_msg {
     uint16_t version = protocol_version;
@@ -253,6 +258,7 @@ struct player_state {
     int32_t hp = 0;             // sum of current HP over main body parts
     int32_t moves = 0;          // recipient's own entry only; 0 for others
     int32_t hp_max = 0;
+    std::string name;
 };
 
 // A monster the recipient's character can see.
@@ -273,6 +279,12 @@ struct self_state {
     uint8_t slot = 0;
     std::string wielded;        // item name, empty = nothing
     std::vector<std::string> items;     // carried item type ids (up to 64)
+    struct part {
+        std::string id;                 // bodypart id
+        int32_t hp = 0;
+        int32_t hp_max = 0;
+    };
+    std::vector<part> parts;
 };
 
 struct state_msg {
@@ -291,6 +303,29 @@ struct state_msg {
 // turn, tick): frames equal from here on carry the same content.
 constexpr size_t state_header_size = 1 + 8 + 4;
 constexpr uint8_t max_view_size = 41;
+
+// One submap (12 x 12 tiles) of the host's map, for the in-game client.
+// Ids are the host's int ids (ter, furn, trap, field); the handshake's
+// content hash makes them match the client's. `known` = false means the
+// host has no data there (outside its loaded area): the client blanks it.
+constexpr int chunk_size = 12;
+struct chunk_tile {
+    uint16_t ter = 0;
+    uint16_t furn = 0;
+    uint16_t trap = 0;
+    uint16_t field = 0;
+    uint8_t field_intensity = 0;
+    uint8_t item = 0;           // 1-based index into map_chunk_msg::items, 0 = none
+    bool more_items = false;
+};
+struct map_chunk_msg {
+    int32_t x = 0;              // submap coordinates (absolute)
+    int32_t y = 0;
+    int32_t z = 0;
+    bool known = false;
+    std::vector<std::string> items;     // item type ids used in this chunk
+    std::vector<chunk_tile> tiles;      // chunk_size^2 when known, else empty
+};
 
 struct ui_request_msg {
     uint32_t request_id = 0;
@@ -316,6 +351,7 @@ bytes encode( const input_result_msg &m );
 bytes encode( const state_msg &m );
 bytes encode( const ui_request_msg &m );
 bytes encode( const ui_answer_msg &m );
+bytes encode( const map_chunk_msg &m );
 bytes encode_bye();
 
 // Type of a frame, or nullopt when the frame is empty or of unknown type.
@@ -330,6 +366,7 @@ std::optional<input_result_msg> decode_input_result( const bytes &frame );
 std::optional<state_msg> decode_state( const bytes &frame );
 std::optional<ui_request_msg> decode_ui_request( const bytes &frame );
 std::optional<ui_answer_msg> decode_ui_answer( const bytes &frame );
+std::optional<map_chunk_msg> decode_map_chunk( const bytes &frame );
 
 } // namespace coop_net
 

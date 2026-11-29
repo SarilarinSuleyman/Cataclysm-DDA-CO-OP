@@ -30,6 +30,7 @@
 #include "craft_reservation.h"
 #include "clzones.h"
 #include "coop_clock.h"
+#include "coop_client.h"
 #include "coop_players.h"
 #include "coop_session.h"
 #include "coordinates.h"
@@ -721,6 +722,16 @@ void game::handle_progress_ui()
 bool game::do_turn()
 {
     cata_timer turn_timer( "Game Turn" );
+    // Co-op prototype P1-6: in-game client mode (CATA_COOP_CONNECT). The host
+    // simulates; this process only mirrors, draws and sends input.
+    bool coop_client_quit = false;
+    if( coop_client::run_frame( coop_client_quit ) ) {
+        if( coop_client_quit ) {
+            uquit = QUIT_NOSAVED;
+            return turn_handler::cleanup_at_end();
+        }
+        return false;
+    }
     if( is_game_over() ) {
         return turn_handler::cleanup_at_end();
     }

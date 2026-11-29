@@ -24,6 +24,9 @@
 #include "item_location.h"
 #include "level_cache.h"
 #include "line.h"
+#include "field.h"
+#include "trap.h"
+#include "bodypart.h"
 #include "map.h"
 #include "mapdata.h"
 #include "messages.h"
@@ -139,6 +142,9 @@ struct slot_entry {
     std::vector<uint32_t> ui_sent;
     double tokens = 0.0;        // rate limit bucket
     bool want_view = false;
+    bool want_map = false;
+    // Hash of the last map chunk sent per submap (map-syncing clients).
+    std::map<std::tuple<int, int, int>, uint64_t> sent_chunks;
     bytes last_state;           // last state frame sent
     uint64_t ticks_since_sent = 0;
     bool dirty = true;          // must get a fresh state
@@ -213,6 +219,7 @@ class host_session::impl
         void do_door( npc &who, const tripoint_bub_ms &where, bool open, input_result_msg &r );
         void send_ui( int slot, const coop_ui::ui_request &req );
         void send_updates( bool world_acted );
+        void sync_map( slot_entry &e );
 
         uint32_t id_of( const shared_ptr_fast<monster> &m ) const;
         std::vector<player_state> player_states( int recipient ) const;
@@ -452,6 +459,9 @@ void host_session::impl::handle_hello( peer_id peer, const hello_msg &h )
             reject( peer, "no character available" );
             return;
         }
+        if( !cfg.make_character && !h.name.empty() ) {
+            who->name = h.name.substr( 0, 40 );
+        }
         slot_entry e;
         e.slot = free_slot;
         e.id = who->getID();
@@ -470,6 +480,8 @@ void host_session::impl::handle_hello( peer_id peer, const hello_msg &h )
     target->last_seq = 0;
     target->tokens = cfg.input_burst;
     target->want_view = ( h.flags & hello_want_view ) != 0;
+    target->want_map = ( h.flags & hello_want_map ) != 0;
+    target->sent_chunks.clear();
     target->last_state.clear();
     target->dirty = true;
     peer_slot[peer] = target->slot;
@@ -855,6 +867,9 @@ std::vector<player_state> host_session::impl::player_states( int recipient ) con
         }
         tripoint_abs_ms pos;
         const Character *c = coop_players::find_player( pi.slot );
+        if( c != nullptr ) {
+            ps.name = c->get_name();
+        }
         if( c != nullptr && !c->is_dead_state() ) {
             pos = c->pos_abs();
             last_pos[pi.slot] = pos;
@@ -950,6 +965,13 @@ state_msg host_session::impl::build_state( int slot,
             self.items.push_back( it->typeId().str() );
             return VisitResponse::NEXT;
         } );
+        for( const bodypart_id &bp : mine.get_all_body_parts( get_body_part_flags::only_main ) ) {
+            self_state::part pt;
+            pt.id = bp.id().str();
+            pt.hp = mine.get_part_hp_cur( bp );
+            pt.hp_max = mine.get_part_hp_max( bp );
+            self.parts.push_back( pt );
+        }
         m.self = self;
         if( entry != slots.end() && entry->second.want_view ) {
             const int r = std::clamp( cfg.view_radius, 0, ( max_view_size - 1 ) / 2 );
@@ -1013,6 +1035,80 @@ state_msg host_session::impl::build_state( int slot,
     }
     st_build_us += elapsed_us( start );
     return m;
+}
+
+void host_session::impl::sync_map( slot_entry &e )
+{
+    const steady::time_point start = steady::now();
+    const Character *who = coop_players::find_player( e.slot );
+    if( who == nullptr || who->is_dead_state() ) {
+        return;
+    }
+    map &here = get_map();
+    const tripoint_abs_sm center = project_to<coords::sm>( who->pos_abs() );
+    const int r = std::max( 0, cfg.map_radius_sm );
+    // The character's level and the one above (roofs decide indoor light).
+    for( int dz = 0; dz <= ( center.z() < OVERMAP_HEIGHT ? 1 : 0 ); ++dz ) {
+        for( int dy = -r; dy <= r; ++dy ) {
+            for( int dx = -r; dx <= r; ++dx ) {
+                const tripoint_abs_sm sm = center + tripoint_rel_sm( dx, dy, dz );
+                map_chunk_msg c;
+                c.x = sm.x();
+                c.y = sm.y();
+                c.z = sm.z();
+                const tripoint_bub_ms origin = here.get_bub( project_to<coords::ms>( sm ) );
+                c.known = here.inbounds( origin ) &&
+                          here.inbounds( origin + tripoint_rel_ms( chunk_size - 1, chunk_size - 1, 0 ) );
+                if( c.known ) {
+                    std::map<std::string, uint8_t> item_index;
+                    c.tiles.reserve( chunk_size * chunk_size );
+                    for( int y = 0; y < chunk_size; ++y ) {
+                        for( int x = 0; x < chunk_size; ++x ) {
+                            const tripoint_bub_ms p = origin + tripoint_rel_ms( x, y, 0 );
+                            chunk_tile t;
+                            t.ter = static_cast<uint16_t>( here.ter( p ).to_i() );
+                            t.furn = static_cast<uint16_t>( here.furn( p ).to_i() );
+                            t.trap = static_cast<uint16_t>( here.tr_at( p ).loadid.to_i() );
+                            const field &f = here.field_at( p );
+                            const field_type_id ft = f.displayed_field_type();
+                            if( ft ) {
+                                t.field = static_cast<uint16_t>( ft.to_i() );
+                                t.field_intensity = static_cast<uint8_t>( std::clamp( f.displayed_intensity(), 0, 255 ) );
+                            }
+                            const map_stack items = here.i_at( p );
+                            if( !items.empty() ) {
+                                const std::string id = items.begin()->typeId().str();
+                                auto found = item_index.find( id );
+                                if( found == item_index.end() && item_index.size() < 255 ) {
+                                    c.items.push_back( id );
+                                    found = item_index.emplace( id, static_cast<uint8_t>( c.items.size() ) ).first;
+                                }
+                                t.item = found == item_index.end() ? 0 : found->second;
+                                t.more_items = items.size() > 1;
+                            }
+                            c.tiles.push_back( t );
+                        }
+                    }
+                }
+                const bytes frame = encode( c );
+                uint64_t h = 1469598103934665603ULL;
+                for( const uint8_t b : frame ) {
+                    h ^= b;
+                    h *= 1099511628211ULL;
+                }
+                const std::tuple<int, int, int> key( c.x, c.y, c.z );
+                auto sent = e.sent_chunks.find( key );
+                if( sent != e.sent_chunks.end() && sent->second == h ) {
+                    continue;
+                }
+                e.sent_chunks[key] = h;
+                t.send( e.peer, frame );
+                st.chunks_sent++;
+                st.chunk_bytes += frame.size();
+            }
+        }
+    }
+    st.map_sync_us += elapsed_us( start );
 }
 
 std::vector<int64_t> host_session::impl::players_digest() const
@@ -1167,6 +1263,11 @@ void host_session::impl::send_updates( bool world_acted )
         if( !e.connected ) {
             continue;
         }
+        // Map chunks first, so a client has the terrain before the state
+        // that moves it there.
+        if( e.want_map && ( changed || e.dirty ) ) {
+            sync_map( e );
+        }
         const bool beat = e.ticks_since_sent >= static_cast<uint64_t>( heartbeat );
         if( !changed && !beat && !e.dirty ) {
             continue;
@@ -1297,7 +1398,9 @@ void env_host_poll()
         s.transport.reset();
         return;
     }
-    s.session = std::make_unique<host_session>( *s.transport );
+    host_config cfg;
+    cfg.monster_radius = 60;    // an in-game client's screen shows more than 30 tiles
+    s.session = std::make_unique<host_session>( *s.transport, cfg );
     s.session->start();
     add_msg( m_good, "Co-op host listening on %s:%d (prototype, up to 3 remote players).",
              bind, port );
@@ -1382,6 +1485,14 @@ void bot_client::pump()
             case msg_type::ui_request:
                 if( std::optional<ui_request_msg> u = decode_ui_request( ev.data ) ) {
                     ui_requests.push_back( std::move( *u ) );
+                } else {
+                    malformed++;
+                }
+                break;
+            case msg_type::map_chunk:
+                if( std::optional<map_chunk_msg> c = decode_map_chunk( ev.data ) ) {
+                    chunks_received++;
+                    chunks[std::tuple<int, int, int>( c->x, c->y, c->z )] = std::move( *c );
                 } else {
                     malformed++;
                 }
