@@ -288,3 +288,9 @@ Full record, review and open points: `06_combat_mode_design.md`.
   - Clock audit: every effect, field, EOC and countdown row is now reviewed by hand (totals in `07` §10).
   - New owner flags (`07e` §8): encounter pacing in the portal-storm dungeon, time-manipulation fields, long monster injuries, long tactical buffs, day-scale rewards, teleglow, lingering weapon residue.
   - Multiplayer compatibility risks with evidence (`07e` §6): global expedition state (Sky Island), avatar-only code paths (core teleglow, fake cold and flu, amigara; `avatar_moves` EOCs in several mods), per-player dimensions, weather fields placed around one player.
+- **Multiplayer compatibility audit (`08`):** extends Phase 0 risk 9 (identity) and the avatar call-site classification with concrete evidence:
+  - `game::travel_to_dimension()` switches the whole game's dimension and refuses non-avatars;
+  - PREVENT_DEATH and AVATAR_DEATH run only for the avatar;
+  - content messages and queries for players 2–4 are dropped or defaulted;
+  - missions and NPC opinion are single-player.
+  Per-mod ratings and first-release priorities await owner review.

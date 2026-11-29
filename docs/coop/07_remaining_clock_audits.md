@@ -538,3 +538,10 @@ Notes on the counts:
 - **Owner decisions needed:** `07c` flags, `07d` flags, and `07e` §8 (encounter pacing, time-manipulation fields, long monster injuries and serums, long tactical buffs, day-scale rewards, teleglow, lingering weapon residue, the fading-embers loot window, avatar-only code paths).
 - **Multiplayer compatibility (separate from clocks):** `07e` §6 flags Sky Island, Xedra Evolved, MindOverMatter, BombasticPerks, XedraWood, desert_region, classic_zombies, Aftershock, Isolation-Protocol and Defense_Mode for dedicated co-op testing, with evidence. No mod is recommended for removal.
 - **Documentation inconsistencies found:** `07e` §7. No contradiction between owner decisions was found.
+
+---
+
+## 11. Follow-up after `07e`
+
+- **Unresolved rows re-reviewed** in `08a_unresolved_clock_rereview.md`: of the 89 UNRESOLVED rows in §10, 83 are now MANUALLY REVIEWED PROPOSALs and 6 stay UNRESOLVED (Sky Island raid timer ×5, portal-dungeon escalation ×1; both encounter pacing). No row was approved. The §10 tables record the state before this follow-up.
+- **Multiplayer compatibility audit:** `08_multiplayer_compatibility_audit.md` (separate from the clock question).

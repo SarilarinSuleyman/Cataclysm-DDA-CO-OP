@@ -461,3 +461,7 @@
   - The clock step must cover the default-plus-override mapping proposed for monster injuries (`07e` §4.1).
   - Long countdown processes already run on calendar time and are caught up on load; only the fuses need an action-clock base (`07e` §5).
   - The networking design must handle the avatar-only code paths and the shared global or dimension state listed in `07e` §6.
+- **Input for later phases from `08` (no work started):**
+  - P1-3 (UI split) must cover content UI routing: EOC messages, `u_query`, `run_eoc_selector`, `open_dialogue` (`08` §3.5).
+  - P1-8 (multi-area spike) should include dimensions as simultaneously loaded spaces (`08` §3.2).
+  - A per-player join dispatch, character-scoped movement events and per-player death hooks are small engine items that unblock many mods (`08` §11 R4–R6).
