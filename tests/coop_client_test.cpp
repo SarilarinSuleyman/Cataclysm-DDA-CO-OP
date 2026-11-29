@@ -10,8 +10,10 @@
 #include <vector>
 
 #include "avatar.h"
+#include "avatar_action.h"
 #include "calendar.h"
 #include "cata_catch.h"
+#include "coop_client.h"
 #include "coop_clock.h"
 #include "coop_events.h"
 #include "coop_net.h"
@@ -19,6 +21,7 @@
 #include "coop_session.h"
 #include "coop_ui.h"
 #include "coordinates.h"
+#include "debug.h"
 #include "game.h"
 #include "item.h"
 #include "map.h"
@@ -29,6 +32,7 @@
 #include "options_helpers.h"
 #include "player_helpers.h"
 #include "point.h"
+#include "trap.h"
 #include "type_id.h"
 
 using namespace coop_net;
@@ -267,4 +271,192 @@ TEST_CASE( "coop_p16_host_sends_the_map_around_a_client", "[coop_p16]" )
         REQUIRE( bp.is_valid() );
         CHECK( p.hp == me.get_part_hp_cur( bp.id() ) );
     }
+}
+
+TEST_CASE( "coop_p16_builtin_terrain_traps_are_not_duplicated", "[coop_p16]" )
+{
+    client_fixture fx;
+    loopback_hub hub;
+    host_session host( hub.host(), fx.cfg );
+    host.start();
+    bot_client c( hub.connect_client(), make_hello( hello_want_map ) );
+    fx.turn( c );
+    fx.turn( c );
+    REQUIRE( c.welcomed() );
+    map &here = get_map();
+    Character &me = *coop_players::find_player( c.slot );
+    // A terrain with a built-in trap (a pit) and a trap placed on plain ground.
+    const tripoint_bub_ms pit = me.pos_bub() + tripoint_rel_ms( 3, 1, 0 );
+    const tripoint_bub_ms snare = me.pos_bub() + tripoint_rel_ms( 3, 3, 0 );
+    here.ter_set( pit, ter_str_id( "t_pit" ) );
+    here.trap_set( snare, trap_str_id( "tr_beartrap" ) );
+    REQUIRE( here.tr_at( pit ).id == trap_str_id( "tr_pit" ) );
+    fx.turn( c );
+
+    // Host side: the built-in trap is not sent as a trap, the placed one is.
+    const chunk_tile *pit_tile = tile_at( c, here.get_abs( pit ) );
+    const chunk_tile *snare_tile = tile_at( c, here.get_abs( snare ) );
+    REQUIRE( pit_tile != nullptr );
+    REQUIRE( snare_tile != nullptr );
+    CHECK( pit_tile->ter == ter_id( ter_str_id( "t_pit" ) ).to_i() );
+    CHECK( pit_tile->trap == 0 );
+    CHECK( snare_tile->trap == trap_str_id( "tr_beartrap" ).id().to_i() );
+
+    // Client side: writing the chunks (as the client does, also again after
+    // a change) reports nothing and keeps both traps right. A chunk from an
+    // older host that names the built-in trap explicitly is also safe.
+    const tripoint_abs_sm sm = project_to<coords::sm>( here.get_abs( pit ) );
+    map_chunk_msg chunk = c.chunks[std::tuple<int, int, int>( sm.x(), sm.y(), sm.z() )];
+    const tripoint_rel_ms off = here.get_abs( pit ) - project_to<coords::ms>( sm );
+    map_chunk_msg old_host = chunk;
+    old_host.tiles[static_cast<size_t>( off.y() ) * chunk_size + off.x()].trap =
+        static_cast<uint16_t>( trap_str_id( "tr_pit" ).id().to_i() );
+    for( const map_chunk_msg *msg : {
+             &chunk, &chunk, &old_host
+         } ) {
+        bool written = false;
+        const std::string errors = capture_debugmsg_during( [&]() {
+            written = coop_client::write_map_chunk( *msg );
+        } );
+        CHECK( written );
+        CHECK( errors.empty() );
+    }
+    CHECK( here.tr_at( pit ).id == trap_str_id( "tr_pit" ) );
+    CHECK( here.tr_at( snare ).id == trap_str_id( "tr_beartrap" ) );
+}
+
+TEST_CASE( "coop_p16_walking_into_a_remote_player_is_a_blocked_step", "[coop_p16]" )
+{
+    client_fixture fx;
+    loopback_hub hub;
+    host_session host( hub.host(), fx.cfg );
+    host.start();
+    bot_client c( hub.connect_client(), make_hello( 0 ) );
+    fx.turn( c );
+    fx.turn( c );
+    REQUIRE( c.welcomed() );
+    map &here = get_map();
+    avatar &u = get_avatar();
+    npc &remote = dynamic_cast<npc &>( *coop_players::find_player( c.slot ) );
+    // Put the remote player right next to the host.
+    remote.setpos( here, u.pos_bub() + tripoint_rel_ms( 1, 0, 0 ) );
+    const tripoint_abs_ms host_before = u.pos_abs();
+    const tripoint_abs_ms remote_before = remote.pos_abs();
+    const int hp_before = remote.get_hp();
+    u.set_moves( 100 );
+    // Without the fix this opens the NPC interaction menu (talk / swap /
+    // attack), which blocks the host; with it, nothing but a message happens.
+    CHECK_FALSE( avatar_action::move( u, here, tripoint_rel_ms( 1, 0, 0 ) ) );
+    CHECK( u.pos_abs() == host_before );
+    CHECK( remote.pos_abs() == remote_before );
+    CHECK( remote.get_hp() == hp_before );
+    CHECK( remote.get_attitude() == NPCATT_NULL );
+    CHECK( u.get_moves() == 100 );  // a blocked step costs no time
+}
+
+TEST_CASE( "coop_p16_client_input_is_handled_between_ticks", "[coop_p16]" )
+{
+    client_fixture fx;
+    loopback_hub hub;
+    host_session host( hub.host(), fx.cfg );
+    host.start();
+    bot_client c( hub.connect_client(), make_hello( 0 ) );
+    fx.turn( c );
+    fx.turn( c );
+    REQUIRE( c.welcomed() );
+    npc &me = dynamic_cast<npc &>( *coop_players::find_player( c.slot ) );
+    me.set_moves( 100 );
+    const tripoint_abs_ms before = me.pos_abs();
+    const uint64_t ticks_before = host.get_stats().ticks;
+    c.send_move( 1, 0 );
+    // One poll between ticks: no tick ran, yet the step is done and answered.
+    coop_players::poll_between_ticks();
+    c.pump();
+    CHECK( host.get_stats().ticks == ticks_before );
+    REQUIRE( c.results.size() == 1 );
+    CHECK( c.results[0].status == input_status::applied );
+    CHECK( me.pos_abs() == before + tripoint_rel_ms( 1, 0, 0 ) );
+    // Action Time still rules: without moves the next step waits.
+    CHECK( me.get_moves() <= 0 );
+    c.send_move( -1, 0 );
+    coop_players::poll_between_ticks();
+    c.pump();
+    CHECK( c.results.size() == 1 );
+    CHECK( host.pending_inputs( c.slot ) == 1 );
+
+    // Polling between ticks does not refill the rate limit (once per tick).
+    for( int i = 0; i < 30; ++i ) {
+        c.send_move( i % 2 == 0 ? 1 : -1, 0 );
+    }
+    for( int i = 0; i < 20; ++i ) {
+        coop_players::poll_between_ticks();
+    }
+    c.pump();
+    // The bucket held 16 after the last tick; the two moves above used 2, so
+    // 14 of the 30 pass and 16 are refused. A refill on every poll would let
+    // nearly all of them through.
+    CHECK( c.count( input_status::rate_limited ) == 30 - 14 );
+}
+
+TEST_CASE( "coop_p16_scheduler_polls_between_ticks_only_while_hosting", "[coop_p16]" )
+{
+    client_fixture fx;
+    int polls = 0;
+    get_avatar().set_moves( 0 );
+    g->do_turn();
+    CHECK( polls == 0 );
+    coop_players::set_between_ticks_hook( [&polls]() {
+        ++polls;
+    } );
+    get_avatar().set_moves( 0 );
+    g->do_turn();
+    coop_players::set_between_ticks_hook( nullptr );
+    // 10 ticks of 100 ms, polled about every 16 ms in between.
+    CHECK( polls >= 40 );
+    CHECK( polls <= 70 );
+}
+
+TEST_CASE( "coop_p16_held_key_repeats_do_not_pile_up", "[coop_p16]" )
+{
+    using std::chrono::milliseconds;
+    input_repeat_filter f;
+    const input_repeat_filter::clock::time_point t0{};
+    input_msg east;
+    east.action = input_action::move;
+    east.dx = 1;
+    input_msg south = east;
+    south.dx = 0;
+    south.dy = 1;
+    // The first press is always sent.
+    CHECK( f.should_send( east, t0, 0 ) );
+    // Auto-repeat 30 ms later while it is unanswered: dropped.
+    CHECK_FALSE( f.should_send( east, t0 + milliseconds( 30 ), 1 ) );
+    // Auto-repeat once the host answered: sent (walking continues).
+    CHECK( f.should_send( east, t0 + milliseconds( 60 ), 0 ) );
+    // A different direction is always sent, even right away.
+    CHECK( f.should_send( south, t0 + milliseconds( 70 ), 1 ) );
+    // The same key pressed again after a pause is deliberate: sent.
+    CHECK( f.should_send( south, t0 + milliseconds( 300 ), 2 ) );
+    // Quick deliberate taps of different keys are all kept.
+    CHECK( f.should_send( east, t0 + milliseconds( 320 ), 3 ) );
+    CHECK( f.should_send( south, t0 + milliseconds( 340 ), 4 ) );
+    CHECK( f.dropped() == 1 );
+
+    // Holding a key for 3 s (a repeat every 33 ms) while the host answers one
+    // step per second: at most one input waits at any time, so the character
+    // stops right after the key is released.
+    input_repeat_filter held;
+    size_t unanswered = 0;
+    int sent = 0;
+    for( int ms = 0; ms <= 3000; ms += 33 ) {
+        if( ms % 1000 < 33 && unanswered > 0 ) {
+            --unanswered;   // the host executed one step
+        }
+        if( held.should_send( east, t0 + milliseconds( ms ), unanswered ) ) {
+            ++sent;
+            ++unanswered;
+        }
+        CHECK( unanswered <= 1 );
+    }
+    CHECK( sent <= 4 );
 }

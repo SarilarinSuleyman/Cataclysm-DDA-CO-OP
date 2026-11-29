@@ -1234,4 +1234,25 @@ std::optional<map_chunk_msg> decode_map_chunk( const bytes &frame )
     return m;
 }
 
+bool input_repeat_filter::should_send( const input_msg &m, clock::time_point now,
+                                       size_t unanswered )
+{
+    const bool same = has_last_ && m.action == last_action_ && m.dx == last_dx_ &&
+                      m.dy == last_dy_ && m.item == last_item_;
+    const bool repeat = same && now - last_time_ < window_;
+    // The repeat stream is measured from the latest key event, so a key held
+    // for a long time stays a repeat; a pause makes the next press deliberate.
+    has_last_ = true;
+    last_action_ = m.action;
+    last_dx_ = m.dx;
+    last_dy_ = m.dy;
+    last_item_ = m.item;
+    last_time_ = now;
+    if( repeat && unanswered > 0 ) {
+        ++dropped_;
+        return false;
+    }
+    return true;
+}
+
 } // namespace coop_net

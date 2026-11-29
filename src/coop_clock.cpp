@@ -268,7 +268,19 @@ bool run_player_phase( avatar &u,
             const time_point due = clock.due( tick );
             if( t_now < due ) {
                 cata_timer wait_timer( "coop_clock_wait", true );
-                source().sleep_until( due );
+                if( coop_players::has_between_ticks_hook() ) {
+                    // P1-6 follow-up: while hosting, wait in slices of the
+                    // input poll interval and let the session handle client
+                    // input in between, instead of only once per tick.
+                    while( now() < due ) {
+                        source().sleep_until( std::min( due, now() + poll_interval ) );
+                        if( now() < due ) {
+                            coop_players::poll_between_ticks();
+                        }
+                    }
+                } else {
+                    source().sleep_until( due );
+                }
                 t_now = now();
             }
             const int64_t late_us = std::max<int64_t>( 0, to_us( t_now - due ) );
@@ -312,6 +324,7 @@ bool run_player_phase( avatar &u,
             }
         } else {
             const time_point tick_deadline = ff ? now() : clock.due( s.next_tick );
+            const bool polling = coop_players::has_between_ticks_hook();
             while( u.get_moves() > 0 ) {
                 const time_point t0 = now();
                 action_result r;
@@ -320,6 +333,10 @@ bool run_player_phase( avatar &u,
                 } else {
                     // Input is read on a real-time cadence that does not depend on S.
                     s.deadline = std::max( tick_deadline, s.last_keyboard_poll + poll_interval );
+                    if( polling ) {
+                        // While hosting: wait for a key in poll-interval slices.
+                        s.deadline = std::min( s.deadline, t0 + poll_interval );
+                    }
                     s.last_keyboard_poll = t0;
                     s.deadline_active = true;
                     r = keyboard_action( s.deadline );
@@ -336,6 +353,12 @@ bool run_player_phase( avatar &u,
                     clock.anchor( t1, s.next_tick );
                 }
                 if( r == action_result::idle ) {
+                    if( polling && s.provider == nullptr && now() < tick_deadline ) {
+                        // No key in this slice: handle client input, then
+                        // wait for a key again until the tick ends.
+                        coop_players::poll_between_ticks();
+                        continue;
+                    }
                     break;
                 }
                 ++s.st.player_actions;

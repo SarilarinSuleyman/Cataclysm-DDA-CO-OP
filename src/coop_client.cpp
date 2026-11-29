@@ -61,6 +61,9 @@ struct client_state {
     int slot = 0;
     std::string token;
     uint32_t next_seq = 1;
+    // Inputs sent and not yet answered, and the held-key repeat filter.
+    std::set<uint32_t> unanswered;
+    input_repeat_filter repeats;
     std::optional<state_msg> state;
     bool state_dirty = false;
     // Latest chunk per submap, and the chunk version (or blank) written into
@@ -129,7 +132,9 @@ bool write_chunk( const sm_key &k, const map_chunk_msg *c )
             const furn_id furn( t.furn < furn_t::count() ? static_cast<int>( t.furn ) : 0 );
             here.ter_set( p, ter );
             here.furn_set( p, furn );
-            if( t.trap != 0 && t.trap < trap::count() ) {
+            // A terrain with a built-in trap already brings it; a placed trap
+            // can only exist on terrain without one (map::trap_set refuses).
+            if( t.trap != 0 && t.trap < trap::count() && ter->trap == tr_null ) {
                 here.trap_set( p, trap_id( static_cast<int>( t.trap ) ) );
             }
             const field_type_id fd( static_cast<int>( t.field ) );
@@ -149,6 +154,16 @@ bool write_chunk( const sm_key &k, const map_chunk_msg *c )
     }
     return true;
 }
+
+} // namespace
+
+bool write_map_chunk( const map_chunk_msg &chunk )
+{
+    return write_chunk( sm_key( chunk.x, chunk.y, chunk.z ), &chunk );
+}
+
+namespace
+{
 
 // Brings the local map up to date: new chunks, chunks for submaps that came
 // into the local map with a shift, and blanks where the host has no data.
@@ -394,11 +409,16 @@ void send_input( input_action a, const point_rel_ms &d, const std::string &item_
 {
     client_state &s = cs();
     input_msg m;
-    m.seq = s.next_seq++;
+    m.seq = s.next_seq;
     m.action = a;
     m.dx = static_cast<int8_t>( std::clamp( d.x(), -1, 1 ) );
     m.dy = static_cast<int8_t>( std::clamp( d.y(), -1, 1 ) );
     m.item = item_id;
+    if( !s.repeats.should_send( m, input_repeat_filter::clock::now(), s.unanswered.size() ) ) {
+        return;     // an automatic key repeat while the previous input is pending
+    }
+    ++s.next_seq;
+    s.unanswered.insert( m.seq );
     s.transport->send( 0, encode( m ) );
 }
 
@@ -561,6 +581,7 @@ void handle_message( const bytes &data, bool &quit )
             return;
         case msg_type::input_result:
             if( std::optional<input_result_msg> r = decode_input_result( data ) ) {
+                s.unanswered.erase( r->seq );
                 note_result( *r );
             }
             return;

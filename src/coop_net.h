@@ -14,6 +14,7 @@
 //     with strict validation. A malformed frame never reaches game code.
 // Nothing here touches game state; coop_session drives the game side.
 
+#include <chrono>
 #include <cstdint>
 #include <deque>
 #include <map>
@@ -341,6 +342,37 @@ struct ui_request_msg {
 struct ui_answer_msg {
     uint32_t request_id = 0;
     int32_t value = 0;          // query: 0/1; menu: option value or -1
+};
+
+// Client-side pacing of held keys (P1-6 follow-up, responsiveness). A held
+// key repeats far faster than any character acts (about 30 per second against
+// about one step per second at speed 100); queued on the host, those repeats
+// keep the character moving for seconds after the key is released. An input
+// that repeats the previous input (same action, direction and item) within
+// `window` is an automatic key repeat and is sent only when no earlier input
+// is still waiting for the host's answer. Every other input - another
+// direction or action, or the same key pressed again after a pause - is
+// always sent, so quick distinct presses are never dropped.
+class input_repeat_filter
+{
+    public:
+        using clock = std::chrono::steady_clock;
+        explicit input_repeat_filter( std::chrono::milliseconds window = std::chrono::milliseconds( 100 ) )
+            : window_( window ) {}
+        // `unanswered`: inputs sent whose result has not arrived yet.
+        bool should_send( const input_msg &m, clock::time_point now, size_t unanswered );
+        uint64_t dropped() const {
+            return dropped_;
+        }
+    private:
+        std::chrono::milliseconds window_;
+        bool has_last_ = false;
+        input_action last_action_ = input_action::wait;
+        int8_t last_dx_ = 0;
+        int8_t last_dy_ = 0;
+        std::string last_item_;
+        clock::time_point last_time_{};
+        uint64_t dropped_ = 0;
 };
 
 bytes encode( const hello_msg &m );

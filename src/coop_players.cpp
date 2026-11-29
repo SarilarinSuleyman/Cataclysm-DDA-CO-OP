@@ -265,7 +265,64 @@ void notify_turn_end()
     }
 }
 
+static std::function<void()> &between_ticks_hook()
+{
+    static std::function<void()> h;
+    return h;
+}
+
+void set_between_ticks_hook( std::function<void()> hook )
+{
+    between_ticks_hook() = std::move( hook );
+}
+
+bool has_between_ticks_hook()
+{
+    return static_cast<bool>( between_ticks_hook() );
+}
+
+void poll_between_ticks()
+{
+    if( between_ticks_hook() ) {
+        between_ticks_hook()();
+    }
+}
+
 static void tick_players( int tick_in_turn, int ticks_per_turn );
+
+// Executes intents for one player while it has moves (bounded per call).
+static void act_on_intents( registry_entry &entry, npc &who )
+{
+    if( who.has_effect( effect_sleep ) || entry.source == nullptr ) {
+        return;
+    }
+    stats &st = mutable_stats();
+    const tripoint_abs_ms before_pos = who.pos_abs();
+    // A bounded number of intents per call, so a misbehaving source that
+    // reports "acted" without spending moves cannot spin forever.
+    for( int i = 0; i < 8 && who.get_moves() > 0; ++i ) {
+        if( entry.source->act( who ) == intent_result::idle ) {
+            break;
+        }
+        ++st.actions;
+    }
+    // P1-3: the avatar's movement events (avatar_moves, avatar_enters_omt)
+    // are only sent for the avatar; send the player-targeted equivalent.
+    if( who.pos_abs() != before_pos ) {
+        coop_events::notify_player_moved( who, before_pos );
+    }
+}
+
+void act_now()
+{
+    for( auto &[id, entry] : registry() ) {
+        npc *who = g->find_npc( id );
+        if( who == nullptr || who->is_dead() ) {
+            continue;
+        }
+        act_on_intents( entry, *who );
+    }
+}
 
 void tick( int tick_in_turn, int ticks_per_turn )
 {
@@ -299,23 +356,7 @@ static void tick_players( int tick_in_turn, int ticks_per_turn )
             st.moves_capped += who->get_moves() - cap;
             who->set_moves( cap );
         }
-        if( who->has_effect( effect_sleep ) || entry.source == nullptr ) {
-            continue;
-        }
-        const tripoint_abs_ms before_pos = who->pos_abs();
-        // A bounded number of intents per tick, so a misbehaving source that
-        // reports "acted" without spending moves cannot spin forever.
-        for( int i = 0; i < 8 && who->get_moves() > 0; ++i ) {
-            if( entry.source->act( *who ) == intent_result::idle ) {
-                break;
-            }
-            ++st.actions;
-        }
-        // P1-3: the avatar's movement events (avatar_moves, avatar_enters_omt)
-        // are only sent for the avatar; send the player-targeted equivalent.
-        if( who->pos_abs() != before_pos ) {
-            coop_events::notify_player_moved( *who, before_pos );
-        }
+        act_on_intents( entry, *who );
     }
 }
 

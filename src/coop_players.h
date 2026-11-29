@@ -125,6 +125,19 @@ void set_tick_hooks( std::function<void()> before, std::function<void()> after )
 void set_turn_end_hook( std::function<void()> hook );
 void notify_turn_end();
 
+// P1-6 follow-up (responsiveness): while a session is hosting, the clock
+// scheduler calls poll_between_ticks() about every 16 ms between ticks (while
+// it waits for the next tick and in slices of the host's keyboard wait). The
+// hook lets a session receive client input and act on it at once instead of
+// at the next tick. Without a hook nothing changes.
+void set_between_ticks_hook( std::function<void()> hook );
+bool has_between_ticks_hook();
+void poll_between_ticks();
+
+// Lets every registered player that has moves left act on its intents now.
+// Grants no moves: Action Time pacing is unchanged. Used between ticks.
+void act_now();
+
 struct stats {
     long long actions = 0;
     long long moves_granted = 0;

@@ -20,6 +20,8 @@
 //     validates and executes them. Nothing is simulated locally.
 // See docs/coop/P1-6_ingame_client.md.
 
+#include "coop_net.h"
+
 namespace coop_client
 {
 
@@ -31,6 +33,11 @@ bool run_frame( bool &quit );
 
 // True while connected as a client.
 bool active();
+
+// Writes one map chunk from the host into the local map (what the client
+// does for every chunk it receives). Returns false when that submap is not
+// in the local map. Exposed for tests.
+bool write_map_chunk( const coop_net::map_chunk_msg &chunk );
 
 } // namespace coop_client
 

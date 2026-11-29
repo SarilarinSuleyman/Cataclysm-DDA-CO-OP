@@ -116,6 +116,10 @@ class host_session
         // Called by the turn-end hook: sends results and changed states after
         // monsters and the world have acted.
         void flush_turn();
+        // Called by the between-ticks hook (about every 16 ms while hosting):
+        // receives client input, lets remote players with moves act, and
+        // sends results and changed states. Per-tick limits are untouched.
+        void poll_between_ticks();
 
         int connected_clients() const;
         bool slot_reserved( int slot ) const;
@@ -155,6 +159,8 @@ class host_session
             uint64_t chunks_sent = 0;
             uint64_t chunk_bytes = 0;
             uint64_t map_sync_us = 0;
+            uint64_t between_tick_polls = 0;
+            uint64_t between_tick_us = 0;
             uint64_t results_sent = 0;
             uint64_t states_sent = 0;
             uint64_t ui_requests_sent = 0;

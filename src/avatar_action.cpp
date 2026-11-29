@@ -19,6 +19,7 @@
 #include "calendar.h"
 #include "character.h"
 #include "color.h"
+#include "coop_players.h"
 #include "creature.h"
 #include "creature_tracker.h"
 #include "debug.h"
@@ -437,6 +438,14 @@ bool avatar_action::move( avatar &you, map &m, const tripoint_rel_ms &d )
             add_msg( _( "NPC in the way, Auto move canceled." ) );
             add_msg( m_info, _( "Move into the NPC to interact or attack." ) );
             you.abort_automove();
+            return false;
+        }
+
+        // Co-op prototype: another player's character is a player, not an
+        // NPC to talk to, swap with or attack. Walking into it is a blocked
+        // step that costs no time.
+        if( coop_players::is_player_controlled( np.getID() ) ) {
+            add_msg( m_info, _( "%s is in the way." ), np.get_name() );
             return false;
         }
 

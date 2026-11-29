@@ -219,6 +219,7 @@ class host_session::impl
         void do_door( npc &who, const tripoint_bub_ms &where, bool open, input_result_msg &r );
         void send_ui( int slot, const coop_ui::ui_request &req );
         void send_updates( bool world_acted );
+        void receive();
         void sync_map( slot_entry &e );
 
         uint32_t id_of( const shared_ptr_fast<monster> &m ) const;
@@ -1068,7 +1069,13 @@ void host_session::impl::sync_map( slot_entry &e )
                             chunk_tile t;
                             t.ter = static_cast<uint16_t>( here.ter( p ).to_i() );
                             t.furn = static_cast<uint16_t>( here.furn( p ).to_i() );
-                            t.trap = static_cast<uint16_t>( here.tr_at( p ).loadid.to_i() );
+                            // Only a trap placed on the tile. A trap built into the
+                            // terrain (tr_at() returns it too) comes with the
+                            // terrain on the client; sending it would make the
+                            // client place it a second time.
+                            const trap_id placed = here.tr_at( p ).loadid;
+                            t.trap = placed == here.ter( p )->trap ? 0 :
+                                     static_cast<uint16_t>( placed.to_i() );
                             const field &f = here.field_at( p );
                             const field_type_id ft = f.displayed_field_type();
                             if( ft ) {
@@ -1154,6 +1161,9 @@ void host_session::start()
     coop_players::set_turn_end_hook( [this]() {
         flush_turn();
     } );
+    coop_players::set_between_ticks_hook( [this]() {
+        poll_between_ticks();
+    } );
     coop_ui::set_sink( p->sink.get() );
 }
 
@@ -1165,6 +1175,7 @@ void host_session::stop()
     p->started = false;
     coop_players::set_tick_hooks( nullptr, nullptr );
     coop_players::set_turn_end_hook( nullptr );
+    coop_players::set_between_ticks_hook( nullptr );
     coop_ui::set_sink( nullptr );
     for( auto &[s, e] : p->slots ) {
         coop_players::remove_player( e.id );
@@ -1179,40 +1190,59 @@ void host_session::stop()
 void host_session::pump_in()
 {
     const steady::time_point start = steady::now();
+    // Once per tick: the flood counter and the rate limit refill. Polls
+    // between ticks only receive, so they never loosen either limit.
     p->frames_this_tick.clear();
-    p->kicked.clear();
     for( auto &[s, e] : p->slots ) {
         e.tokens = std::min( p->cfg.input_burst, e.tokens + p->cfg.inputs_per_tick );
     }
-    for( transport_event &ev : p->t.poll() ) {
-        if( p->kicked.count( ev.peer ) ) {
+    p->receive();
+    p->st.pump_in_us += elapsed_us( start );
+}
+
+void host_session::poll_between_ticks()
+{
+    const steady::time_point start = steady::now();
+    p->receive();
+    // Remote players that still have moves act now; then results and
+    // changed states go out without waiting for the tick.
+    coop_players::act_now();
+    p->send_updates( false );
+    p->st.between_tick_polls++;
+    p->st.between_tick_us += elapsed_us( start );
+}
+
+void host_session::impl::receive()
+{
+    kicked.clear();
+    for( transport_event &ev : t.poll() ) {
+        if( kicked.count( ev.peer ) ) {
             continue;   // closed earlier in this pump: ignore the rest
         }
         switch( ev.kind ) {
             case transport_event_kind::connected:
-                p->peer_slot[ev.peer] = 0;
+                peer_slot[ev.peer] = 0;
                 break;
             case transport_event_kind::disconnected:
-                p->drop_peer( ev.peer );
+                drop_peer( ev.peer );
                 break;
             case transport_event_kind::message:
-                if( ++p->frames_this_tick[ev.peer] > p->cfg.max_frames_per_tick ) {
+                if( ++frames_this_tick[ev.peer] > cfg.max_frames_per_tick ) {
                     // Flood: close the connection, ignore what is left.
-                    p->st.floods++;
-                    p->t.disconnect( ev.peer );
-                    p->drop_peer( ev.peer );
-                    p->kicked.insert( ev.peer );
+                    st.floods++;
+                    t.disconnect( ev.peer );
+                    drop_peer( ev.peer );
+                    kicked.insert( ev.peer );
                     break;
                 }
-                p->handle( ev.peer, ev.data );
+                handle( ev.peer, ev.data );
                 break;
         }
     }
-    for( auto &[s, e] : p->slots ) {
-        p->flush_dead( e );
-        p->expire_stale( e );
+    for( auto &[s, e] : slots ) {
+        flush_dead( e );
+        expire_stale( e );
     }
-    p->st.pump_in_us += elapsed_us( start );
 }
 
 void host_session::pump_out()
