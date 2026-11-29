@@ -180,3 +180,9 @@ Full record and classification: `04_world_time_scale_and_p1-1_design.md` §6 (de
   - Per real second, the host must run one action turn plus 4.8 world seconds of world-paced work, with 1, 2 and 4 players.
   - The P1-2 data at 5 h/day (no slips, worst turn about 203 ms of 1,000 ms) was measured with a provisional world-paced set. It must be re-measured after the classification.
 - **Preserved:** every earlier decision (§A–§I, Q1–Q7): 4 players maximum, all content and mods kept, host-authoritative, independent player locations long term, code-reuse rules, EOS in P1-7.
+- **Follow-up decision Q9 (owner, 2026-11-29; `04` §6.6):**
+  - 5 h is the **default**; 24 h is the only alternative; no free 1–24 h range.
+  - Crafting, construction, reading, butchery, disassembly, farming, mining and sleep get world-time progress (about 4.8× at 5 h/day).
+  - Fast-forward speeds up world time and long-activity progress, **never** action pacing.
+  - Classification principles are given. The full per-system table (`04` §6.3 B) is **proposed, awaiting review**.
+  - The clock separation is scheduled after P1-3 and before networking.

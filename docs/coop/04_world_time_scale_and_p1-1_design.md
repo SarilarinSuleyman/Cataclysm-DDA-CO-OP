@@ -1,7 +1,8 @@
 # World-time scale requirement and P1-1 scheduler design
 
 - **Status:** requirement recorded 2026-11-28 from the owner's P1-1 authorisation. The design below is what P1-1 implements. The default day length is **not chosen** (see §1.3).
-- **Amended 2026-11-29 (decision Q8, §6):** the **primary target is a 5-hour real day** (S_w = 4.8). A 24-hour real day (1:1) stays as an optional slower setting and benchmark baseline. **The 1–5 h range and the 1 h/day target are withdrawn.** Player action pacing stays independent of world time (Q7, §4). Where §1–§5 differ from §6, **§6 wins**. §1–§5 are kept as the record of what was planned and measured in P1-1 and P1-2.
+- **Amended 2026-11-29 (decisions Q8 and Q9, §6):** 5 h is the default and 24 h the only alternative (Q9). Fast-forward never speeds up action pacing (Q9). Classification principles are in §6.6; the full table in §6.3 B is **proposed, awaiting review**.
+- **Earlier on 2026-11-29 (decision Q8, §6):** the **primary target is a 5-hour real day** (S_w = 4.8). A 24-hour real day (1:1) stays as an optional slower setting and benchmark baseline. **The 1–5 h range and the 1 h/day target are withdrawn.** Player action pacing stays independent of world time (Q7, §4). Where §1–§5 differ from §6, **§6 wins**. §1–§5 are kept as the record of what was planned and measured in P1-1 and P1-2.
 - **Related:** `02_phase0_audit_rev2_reconciliation.md` §C and §G; `03_phase1_plan_rev2.md` P1-1 and P1-6.
 
 ---
@@ -250,7 +251,7 @@ The owner approved this as a **separate, measured experiment**. It is **not part
   - At `S_w = 1` both clocks coincide, which is exactly current CDDA and P1-1 behaviour.
   - At 4.8, the scheduler advances 4 or 5 whole world seconds per action second, alternating to average 4.8.
 - **Long activities** (crafting, construction and the like) receive world-time credit of `S_w` activity seconds per action second (§4.2 item 3). This is one global factor tied to the setting, the same for every player, so it is not a per-player multiplier (Q1).
-- **Fast-forward:** `F` multiplies both clocks, as in §4.2 item 4. It does not change `S_w`.
+- **Fast-forward:** ~~`F` multiplies both clocks, as in §4.2 item 4.~~ Since Q9 (§6.6): `F` multiplies **world time and long-activity credit only**; action time stays 1:1. It does not change `S_w`.
 
 ### 6.3 Classification: per-turn systems are NOT assumed to be world-paced
 
@@ -274,30 +275,62 @@ Most CDDA systems run either from a **calendar timestamp** or as **one call per 
 | Diseases | **world** | mostly **effects** (see B: effect durations), some via `update_body` | needs per-effect split |
 | Crafting, construction | **world** | progress from moves spent in the activity | world-time credit (§6.2) |
 
-**B. Need separate classification (not decided; owner input needed)**
+**B. Complete classification (status: PROPOSED, not approved)**
 
-| System | Mechanism today | Why it is not obvious | Proposed starting point |
-|---|---|---|---|
-| **Monster AI, non-tactical parts:** regeneration, morale and anger recovery, special-attack cooldowns, pet hunger, reproduction, growth and upgrade | mixed: per-turn in `monster::process_turn` / `process_effects`; reproduction, growth and upgrade are calendar-based (to verify) | Calendar-based parts speed up automatically. Cooldowns are combat-relevant. | cooldowns and morale: action; reproduction, growth, upgrade: world |
-| **NPC AI:** combat decisions vs needs, long jobs (camps, crafting, farming), overmap travel, mission timers | combat: `monmove()` per turn; needs: `npc_update_body`; camp jobs: calendar-based (to verify) | One NPC mixes both clocks. Followers fight alongside players. | combat and tactical movement: action; needs, camp work, travel: world |
-| **Combat effects:** stun, downed, grabbed, dazed, winded, martial-arts buffs, adrenaline, painkiller onset | **effects**: durations decremented once per turn in `process_effects()` | Effects mix combat states and diseases in one system. Speeding up all effects shortens stun 4.8× in real time; leaving all slows diseases. | combat states: action. Needs a per-effect-type marker, which is data **added**, not content changed. |
-| **Bleeding** | effect with per-interval damage | Combat-relevant (bleeding out during a fight; bandaging time) but also a slow wound in the world. | action (combat feel), revisit with first aid |
-| **Stun** | effect | as above | action |
-| **First aid, bandaging, short activities** | activities with durations | They happen in combat, but they are activities. Crafting-style credit would make bandaging 4.8× faster. | action (short, combat-relevant); needs a list of which activities count as "long" |
-| **Vehicle movement:** driving, physics, collisions, fuel use while driving | `vehmove` once per turn | Driving is real-time control. Idle processes (solar and battery charging, engine idling, part degradation) are world-like. | movement and fuel while driving: action; charging and idle: world |
-| **Timed events** (`timed_event_manager`) | calendar time points | They speed up automatically. Some are tactical, with short delays after a player action (alarms, traps, robot or monster spawns, flooding, collapses). | review each event type; tactical ones: action |
-| **Item countdowns and fuses** (grenades, explosives, timers) | calendar-based countdown point (to verify) | A fuse would burn 4.8× faster in real time. That is combat-critical. | action |
-| **Active item processing** (torches, lamps, battery drain, charging) | per call in `process_items()` | Light sources during a fight vs long-term charging. | per item use; probably action for light and tools in use, world for charging |
-| **Fields:** fire spread and burn-out, smoke, gas, acid | per call in `process_fields()` (field age per turn) | Fire is combat-relevant while fought, but burning down a building takes world time. | action, revisit |
-| **Stamina, pain decay, morale, focus** | per turn (`process_turn`, `update_stamina`); morale per update | Stamina is combat-relevant. Morale and focus are slow. | stamina, pain: action; morale, focus: world |
-| **Body temperature, wetness, frostbite** | `update_bodytemp()` per turn | Exposure during a long trek is world-like, but it is evaluated every turn. | world, with the interval form |
-| **Radiation, addiction, mutation progression** | `update_body` and effects | slow processes | world |
-| **Recurring EOCs** (effect_on_condition with recurrence) | calendar-scheduled | They speed up automatically. Content uses EOCs for both slow and tactical effects. | review recurring EOCs in content (read-only audit) |
-| **Spells:** cast time, cooldowns, effect durations | moves; cooldowns per turn; durations via effects | as combat effects | action |
-| **Scent and sound decay** | per call in `do_turn()` | Affects how monsters track players in combat. | action |
-| **Hordes, mongroups, overmap NPCs, spawning, despawn** | per call or calendar (`move_hordes`, `process_mongroups` daily) | world-level behaviour; the speed of approaching hordes affects difficulty | world (as §4.3) |
-| **Plants, crops, farming** | calendar-based (to verify) | automatic | world |
-| **`calendar::once_every()` checks** | modulo of the calendar turn, called once per `do_turn()` | Advancing the calendar by more than 1 turn per call skips checks (P1-2 report §6). Every caller inherits the clock of the code that calls it. | replace with "did a boundary pass in (from, to]" for world-paced callers |
+- **Principles:** the owner's classification principles of 2026-11-29 (decision Q9, §6.6) are applied row by row below.
+- **Sources:** the "code today" column was read at upstream `5ade8a3`.
+- **Default clock:** the clock the system would follow **without changes** once the calendar advances 4.8 world seconds per action second:
+  - *world (auto)*: driven by calendar time points or intervals, so it speeds up automatically
+  - *action (per call)*: advanced once per `do_turn()` call, so it stays 1:1 unless deliberately moved
+  - *mixed*: parts of both
+- **⚠** marks a conflict between the principle and the code, or a case where the classification would change existing gameplay.
+
+| # | System | Principle (owner) | Code today (verified unless marked) | Default clock | Proposed | Conflict / effect on gameplay |
+|---|---|---|---|---|---|---|
+| 1 | Player movement, attacks, weapon handling, reloading | action | moves per turn | action (per call) | **action** | none |
+| 2 | Monster and NPC combat (attack, chase, flee, special attacks) | action | `monmove()` once per turn; `monster::plan()` picks a target | action (per call) | **action** | none |
+| 3 | **Monster wandering and non-combat movement** | world | the same `monster::move()` and the same move points as combat. There is no separate "wandering mode"; `plan()` decides each turn whether the monster has a target. Sound memory `wandf` is decremented once per plan. | action (per call) | **world outside the reality bubble (hordes, overmap); action for movement inside the bubble**, with world pacing for the non-combat timers (rows 4, 5) | ⚠ **Conflict.** World-paced wandering inside the bubble means visible zombies walk about 4.8 tiles per real second, then drop to 1 tile per second when they notice a player. Unaware monsters would also close in 4.8× faster, which changes ambush and stealth balance. Splitting one monster's speed by AI state also needs a per-monster clock in `monmove()`. Monster CPU would rise up to 4.8× for every wandering monster (P1-2: `monmove` about 8 ms per action turn with 200 zombies). |
+| 4 | Monster timers: reproduction, growth and upgrade | (non-combat) world | calendar time points (`baby_timer`, upgrade time; to verify per field) | world (auto) | **world** | none; automatic |
+| 5 | Monster regeneration, morale and anger recovery, special-attack cooldowns | (mixed) | per call in `monster::process_turn` / `process_effects` | action (per call) | regeneration and morale: **world**; cooldowns: **action** | Cooldowns are combat behaviour (principle 1). Regeneration on world time lets a wounded monster heal 4.8× faster between fights. |
+| 6 | NPC combat behaviour | action | `npc::move()` from `monmove()` per turn | action (per call) | **action** | none |
+| 7 | NPC needs (hunger, thirst, sleepiness, body) | world | `npc_update_body()` (interval-capable `update_body`) | world, if called over the world interval | **world** | none |
+| 8 | NPC routine jobs (zone activities: sorting, chopping, farming; camp missions) | world | zone jobs are activities (moves per call); camp missions use calendar time points (to verify) | mixed | **world** (activity credit for zone jobs; camp missions automatic) | A follower in a zone job inside the bubble is visible, as in row 3, but it does not move faster: its work progress gets credit. No visible speed-up. |
+| 9 | **NPC travel** | world | overmap travel (`overmap_npc_move`, off-bubble) plus normal movement inside the bubble | action (per call) | **world off-bubble; action inside the bubble** | ⚠ Same as row 3: an NPC walking 4.8× visibly inside the bubble. |
+| 10 | Bleeding | action | effect; duration −1 turn per `process_effects()` call, damage per interval | action (per call) | **action** | ⚠ **Gameplay change during fast-forward:** under principle 3, fast-forward does not speed up action time. A character who sleeps or crafts while bleeding loses far less blood per world hour than in vanilla, so sleeping or crafting through a bleed becomes much safer. Untreated bleeding also lasts 4.8× more world time at 5 h/day. |
+| 11 | Stun, downed, grabbed, dazed, winded, martial-arts buffs | action | effects (as row 10) | action (per call) | **action** | none, apart from the effect-system split (row 13) |
+| 12 | Diseases (flu, cold, infection, fungal, parasites) and long-term injuries | world | **diseases are effects**, the same system as rows 10–11: duration per call, intensity decay by a calendar modulo (`to_turn % int_decay_tick`, `effect.cpp:1055`). Limb healing and mending are in `update_body( from, to )`. | mixed | **world**, via a per-effect-type clock marker (added data, no content edited) | ⚠ **Implementation conflict:** one effect system holds both clocks, so every effect type needs a classification. The calendar-modulo intensity decay would skip ticks when the calendar jumps (as `once_every`). Effects caused by combat but lasting hours (a bite turning into an infection) cross from action to world. |
+| 13 | Other effects (drugs and painkillers, adrenaline, alcohol, morale effects, mutagen, sleep-related effects) | — | effects | mixed | **per effect type**; proposal: drugs and adrenaline **action**, alcohol, mutagen and morale effects **world** | a full list is needed (count of effect types to be taken from JSON) |
+| 14 | **Sleep** | world (long activity) | `effect_sleep` with a duration (`fall_asleep( duration )`, `character.cpp:5524`), decremented per call; waking when rested runs through `update_body` | mixed | **world** for the sleep duration and recovery; waking on noise or danger stays **action** | ⚠ The sleep effect's duration is action-paced today. It must move to world time, or sleep would last up to its full duration in real hours. |
+| 15 | Long activities: crafting, construction, reading, butchery, disassembly, mining | world (decided, Q9) | progress from moves spent per call: `player_activity::do_turn()` (`moves_left` for TIME/SPEED-based activities, `player_activity.cpp:248–263`); crafting computes progress in `craft_activity_actor::do_turn()`; others in their own activity actors | action (per call) | **world credit ×`S_w`** per action second in the activity, interruption checks every action turn | ⚠ No single hook: each activity actor computes progress its own way. Credit has to be applied per actor family. Exertion, hunger and fatigue during the activity are already world-paced via row 7 / `update_body`. Interruption stays as today, so no locking. |
+| 16 | Farming | world | planting and harvesting are short player actions; **plant growth is calendar-based** (to verify) | mixed | **growth world (auto); planting and harvesting actions: action** | Planting or harvesting one tile is short; credit applies only to multi-tile activities. |
+| 17 | First aid | by duration | `firstaid_activity_actor`; duration from the item's move cost and the user's skill (to verify) | action (per call) | **action if the activity is at most 1 game minute** (bandage, disinfect), **world credit if longer** (surgery, long treatment); threshold proposed, not decided | ⚠ The same item can fall on either side of the threshold depending on skill, so the threshold should be per item type, not per use. |
+| 18 | Player-controlled vehicle movement | action | `vehmove` / `vehicle::thrust` per call | action (per call) | **action**, including coasting and crashes of an unpiloted moving vehicle and autodrive | Autodrive (player-ordered, no input) is classified as action because it moves through the bubble among monsters. |
+| 19 | Passive vehicle processes: solar, battery charging, fridges, autoclaves | world | `vehicle::update_time( here, update_to )` catches up from calendar time (`vehicle.cpp:8637`) | world (auto) | **world** | none |
+| 20 | Idling engines, alternators, active vehicle parts while parked | world (passive) | `vehicle::idle()` per call (`vehicle.cpp:6247`) | action (per call) | **world** | needs a catch-up over the world interval or 4.8 calls per second; fuel use per world hour stays as in vanilla |
+| 21 | Weather, temperature, day/night, sun and light | world | calendar time points | world (auto) | **world** | none |
+| 22 | Weather effects on characters (getting wet, rain-driven scent and field decay, water collectors) | (weather) world | `handle_weather_effects()` per call; wetting via `once_every( 6_seconds )` | action (per call) | **world** | `once_every` must handle calendar jumps (row 33) |
+| 23 | **Fire progression** (spread, burn-out, smoke) | world | per `process_fields()` call: fire ages `age += 1_turns` per call and spreads per call (`field.cpp:114`, `map_field.cpp`). Other fields use a calendar `decay_time`. | action (per call) for fire, mixed for other fields | **as principle: world**, but see the conflict; alternative below | ⚠ **Conflict with combat.** A fire next to fighting or fleeing players would spread and burn 4.8× faster in real time; molotovs and flamethrowers (weapons) would burn out 4.8× sooner. Fire is a combat tool, which contradicts principle 1. **CPU:** P1-0 `fires_300` costs about 4.1 ms per turn (`build_map_cache` 2.9, `process_fields` 1.0), so 4.8× processing is about 20 ms per action second. **Alternative:** fire action-paced inside the bubble, world-paced (catch-up) in unloaded areas. |
+| 24 | Other fields (blood, acid, gas, smoke from non-fire sources) | — | mixed (row 23) | mixed | **action** (combat-relevant gas and acid) | a list per field type is needed |
+| 25 | **Scent decay** | world | `scent_map::decay()` (−1 per call, `scent_map.cpp:59`), extra decay from rain (`decay_fields_and_scent`); scent is placed only from the avatar per call | action (per call) | **as principle: world** | ⚠ **Conflict:** scent is laid down per action turn but would decay 4.8× faster in real time, so trails are about 4.8× shorter for monsters that track by smell (an action behaviour). Monsters lose players by smell sooner, a balance change. Scent is also avatar-only today (§8 of the P1-2 report). |
+| 26 | **Sound decay** | world | sounds do not persist: `sounds::reset_sounds()` clears them every turn; monsters remember a noise through `wandf`, decremented once per plan (`monmove.cpp:985`) | action (per call) | `wandf` follows the monster's clock (row 3); sound events themselves stay **action** | ⚠ There is no stored "sound" to decay, only monster memory. With row 3 as proposed (action inside the bubble), sound memory stays action-paced inside the bubble. |
+| 27 | Long-term hordes, mongroups, spawning | world | `overmap_buffer.move_hordes()` per call; `process_mongroups()` once per day via `once_every` | action (per call) and calendar | **world** | Hordes approach 4.8× faster per real second (unchanged per world hour). CPU 4.8× for horde movement (small in P1-2). |
+| 28 | **Grenade fuses and combat countdowns** | action | **calendar-based:** `countdown_point = calendar::turn + countdown_interval` (`item.cpp:183`, `iuse.cpp:3253`, `iuse_actor.cpp:384`), fired when `calendar::turn >= countdown_point` (`item.cpp:4832`) | **world (auto)** | **action** | ⚠ **Conflict with the code:** fuses follow the calendar today, so at 5 h/day a 3-second fuse would burn in about 0.6 real seconds. This needs an action-clock time base for countdowns. Some `countdown_interval` items are not combat items (to list), which need their own row. |
+| 29 | Timed events (`timed_event_manager`) | — | calendar time points (`when <= calendar::turn`, `timed_event.cpp:403`) plus `per_turn()` | world (auto) | **per event type**; proposal: tactical events (alarms, robot or monster spawns after a trigger, traps, flooding, collapses) **action**; story events **world** | ⚠ Automatic world pacing would make tactical delays 4.8× shorter |
+| 30 | Recurring EOCs (effect_on_condition) | — | calendar-scheduled | world (auto) | **per EOC**; read-only content audit needed | Content uses EOCs for both slow and tactical effects. |
+| 31 | Stamina, pain, focus, recoil and aim | — | per call in `process_turn` | action (per call) | stamina, recoil, aim: **action**; pain decay, focus: **world** | Stamina is combat-critical. |
+| 32 | Morale, body temperature, wetness drying, radiation, addiction, mutation progression | — | `update_body`, `update_bodytemp()` per call, effects | mixed | **world** (interval form) | `update_bodytemp()` per call must move to the interval form |
+| 33 | `calendar::once_every()` checks (many systems) | — | `( turn − turn_zero ) % frequency == 0`, called once per `do_turn()` | breaks under jumps | world-paced callers: **"boundary passed in (from, to]"**; action callers: keep, on the action clock | a core change; every caller inherits the clock of the code that calls it |
+| 34 | Item rot, active items (torches, lamps, battery drain) and charging | rot world | rot: lazy, calendar (auto); active items: per call in `process_items()` | mixed | rot, charging: **world**; lit light sources and tools in use: **action** | A torch in a fight burns at 1:1; a torch left lit overnight then lasts 4.8 world hours per real hour. Minor. |
+| 35 | Spells (cast time, cooldowns, effect durations), bionic power and activation | — | moves, per-call cooldowns, effects | action (per call) | **action** (power regeneration: world) | none |
+
+**Fast-forward with two clocks** (principle 3; ⚠ gameplay change):
+- **Rule:** fast-forward multiplies world time and long-activity credit only. Action-paced systems stay at 1:1 during fast-forward.
+- **Change from vanilla, also at the 24 h setting:**
+  - Vanilla sleep skips everything: monsters, bleeding, fires.
+  - Under this rule, an 8-hour fast-forwarded sleep passes in real minutes, so action-paced monsters near a sleeper get only minutes of moves, and bleeding (row 10) barely progresses.
+  - World-paced wandering outside the bubble and hordes (rows 3, 27) still advance fully, and danger stops still apply (P1-6).
+  - **Net effect:** resting becomes safer than in vanilla inside the bubble.
+- **Code:** P1-1's solo fast-forward today runs whole turns back-to-back, so it speeds up action time too. That is now superseded by principle 3; there is no code change in this step.
 
 **C. Design issues the classification raises**
 
@@ -331,6 +364,9 @@ Most CDDA systems run either from a **calendar timestamp** or as **one call per 
 
 ### 6.5 Unresolved decisions (owner)
 
+*(Items 1, 2, 4, 5, 6 and 7 are answered by Q9, §6.6. Item 3 is open: §6.3 B awaits review.)*
+
+
 1. **Default setting:** is 5 h/day the **default** in host settings, or only the primary target, with the default still 24 h? (Until now, no default had been chosen; §1.1.)
 2. **Which settings are offered:** only 5 h and 24 h, or also values in between (for example 6–23 h, untested)? The prototype option still accepts 1–24 h; narrowing it would be a code change, not made.
 3. **Approval of every row in §6.3 B**, in particular: combat effects vs diseases inside the effect system, bleeding, stun, first aid and short activities, vehicle movement vs idle vehicle processes, timed events, fuses, fields, and NPC needs vs NPC combat.
@@ -338,3 +374,24 @@ Most CDDA systems run either from a **calendar timestamp** or as **one call per 
 5. **Q1 wording:** P1-6 says solo long activities run "at 1:1 when fast-forward is not agreed". Under Q8 this reads as "at the normal world-time rate", so 4.8× world credit for crafting and construction at the primary target, without fast-forward. Please confirm.
 6. **Fast-forward with two clocks:** `F` multiplies both clocks (§4.2 item 4). Confirm, and whether P1-6 reports the fast-forward rate at 5 h/day only or at both settings.
 7. **When the clock split is implemented**: it is a separate, measured step (§4.3) that must be scheduled with the owner. The order relative to P1-3 and later prototypes is not decided.
+
+### 6.6 Decision Q9 (owner, 2026-11-29): answers to §6.5 and classification principles
+
+1. **Day length:** 5 h is the **default**. 24 h is the **only** alternative for now. No freely configurable 1–24 h range. *(The prototype option `COOP_REAL_HOURS_PER_DAY` still accepts 1–24 in code; narrowing it is a later code change, not made.)*
+2. **Long activities with world-time progress (about 4.8× at 5 h/day):**
+   - crafting, construction, reading, butchery, disassembly, farming, mining and sleep
+   - players must not be locked into them unnecessarily: existing interruption and cancel behaviour stays
+3. **Fast-forward** accelerates world time and long-activity progress, **never** player action pacing. Combat, movement and input are never sped up by the world-time scale or by fast-forward. The unanimous-consent (Q2), solo, danger-stop and disconnect (Q3) rules are unchanged. *(Supersedes §4.2 item 4 and §6.2 "F multiplies both clocks".)*
+4. **Classification principles:**
+   - combat, attacks, weapon handling and combat reactions: action time
+   - monster wandering and non-combat behaviour: world time
+   - NPC needs, routine jobs and travel: world time; NPC combat behaviour: action time
+   - bleeding and stun: action time
+   - diseases and long-term injuries: world time
+   - first aid: by whether it is a short action or a long activity
+   - player-controlled vehicle movement: action time; passive vehicle processes: world time
+   - weather, fire progression, scent decay, sound decay and long-term hordes: world time
+   - grenade fuses and other combat countdowns: action time
+
+   These are **design principles, not permission to change code.** They are applied in §6.3 B. **The remaining classifications are not approved** until the owner reviews that table.
+5. **Scheduling:** the clock-separation implementation comes **after P1-3 and before networking work** (P1-4). Not started.

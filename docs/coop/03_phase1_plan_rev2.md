@@ -62,6 +62,7 @@
 
 **Dependencies:**
 - P1-0 → P1-1 → P1-2 → (P1-3 ∥ P1-4) → P1-5 → P1-6
+- *Amended 2026-11-29 (Q9): P1-0 → P1-1 → P1-2 → P1-3 → **clock separation** → P1-4 → P1-5 → P1-6. P1-3 and P1-4 are no longer parallel, because the clock separation sits between them.*
 - P1-7 can run in parallel at any time.
 - P1-8 starts after P1-2, using its harness, and can run in parallel with P1-4 and later.
 
@@ -136,6 +137,8 @@
   - It needs its own scheduled, measured step, to be planned with the owner before implementation.
   - Prerequisite: the owner-approved system classification (`04` §6.3), covering monster and NPC AI, combat effects, bleeding, stun, vehicle movement and timed events.
   - Measured at 5 h/day as the primary target, 24 h/day as the baseline, with 1, 2 and 4 players.
+  - **Scheduled (Q9, 2026-11-29): after P1-3 and before networking work (P1-4).** Not started. Order: P1-3 → clock separation → P1-4.
+  - Fast-forward under this step accelerates world time and long-activity progress only, never action pacing (`04` §6.6).
 
 ## P1-2: N characters in one process, scripted (1 / 2 / 4)
 
