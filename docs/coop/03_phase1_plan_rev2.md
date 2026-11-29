@@ -465,3 +465,9 @@
   - P1-3 (UI split) must cover content UI routing: EOC messages, `u_query`, `run_eoc_selector`, `open_dialogue` (`08` §3.5).
   - P1-8 (multi-area spike) should include dimensions as simultaneously loaded spaces (`08` §3.2).
   - A per-player join dispatch, character-scoped movement events and per-player death hooks are small engine items that unblock many mods (`08` §11 R4–R6).
+- **P1-3 redefined by the owner (2026-11-29):** P1-3 became the minimum per-player engine foundation:
+  - player identity and lookup;
+  - player-targeted events;
+  - player-targeted content UI;
+  - per-player death state.
+  Report: `P1-3_player_foundation.md`, branch `proto/p1-3-player-foundation`. The original UI-split spike described in §P1-3 above is not done; it remains open (`P1-3_player_foundation.md` §12, blocker 4).

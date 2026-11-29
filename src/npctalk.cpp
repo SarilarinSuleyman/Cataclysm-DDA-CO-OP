@@ -38,6 +38,7 @@
 #include "clzones.h"
 #include "color.h"
 #include "condition.h"
+#include "coop_ui.h"
 #include "coordinates.h"
 #include "crafting_gui.h"
 #include "creature.h"
@@ -4211,7 +4212,8 @@ talk_effect_fun_t::func f_message( const JsonObject &jo, std::string_view member
         } else {
             target = d.actor( is_npc )->get_character();
         }
-        if( !target || target->is_npc() ) {
+        // co-op P1-3: a registered remote player is a message target too
+        if( !target || ( target->is_npc() && !coop_ui::is_routed( *target ) ) ) {
             return;
         }
         game_message_type type = m_neutral;
@@ -4247,14 +4249,14 @@ talk_effect_fun_t::func f_message( const JsonObject &jo, std::string_view member
                 if( sid.empty() ) {
                     sid = SNIPPET.random_id_from_category( snip_id.evaluate( d ) ).c_str();
                     target_talker->set_value( snip_id.evaluate( d ) + "_snippet_id", sid );
-                    if( store_in_lore ) {
+                    if( store_in_lore && target->as_avatar() ) {
                         target->as_avatar()->add_snippet( snippet_id( sid ) );
                     }
                 }
                 translated_message = SNIPPET.expand( SNIPPET.get_snippet_by_id( snippet_id( sid ) ).value_or(
                         translation() ).translated() );
             } else {
-                if( store_in_lore ) {
+                if( store_in_lore && target->as_avatar() ) {
                     sid = SNIPPET.random_id_from_category( snip_id.evaluate( d ) ).c_str();
                     target->as_avatar()->add_snippet( snippet_id( sid ) );
                     translated_message = SNIPPET.expand( SNIPPET.get_snippet_by_id( snippet_id( sid ) ).value_or(
@@ -4284,6 +4286,11 @@ talk_effect_fun_t::func f_message( const JsonObject &jo, std::string_view member
             if( !display ) {
                 return;
             }
+        }
+        // co-op P1-3: a remote player's message goes to that player, not the host
+        if( coop_ui::route_message( *target, translated_message, type,
+                                    popup_msg || popup_w_interrupt_query_msg ) ) {
+            return;
         }
         if( popup_msg ) {
             popup( translated_message, popup_flag );
@@ -5424,7 +5431,11 @@ talk_effect_fun_t::func f_run_eoc_selector( const JsonObject &jo, std::string_vi
             return;
         }
 
-        eoc_list.query();
+        // co-op P1-3: a remote player's menu goes to that player, not the host
+        Character *chooser = d.has_alpha ? d.actor( false )->get_character() : nullptr;
+        if( chooser == nullptr || !coop_ui::route_menu( *chooser, eoc_list ) ) {
+            eoc_list.query();
+        }
         if( eoc_list.ret < 0 ) {
             return;
         }

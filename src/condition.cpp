@@ -22,6 +22,7 @@
 #include "bodypart.h"
 #include "calendar.h"
 #include "character.h"
+#include "coop_ui.h"
 #include "character_id.h"
 #include "coordinates.h"
 #include "creature.h"
@@ -1897,9 +1898,15 @@ conditional_t::func f_query( const JsonObject &jo, std::string_view member, bool
         if( actor->get_const_character() && actor->get_const_character()->is_avatar() ) {
             std::string translated_message = message.evaluate( d ).translated();
             return query_yn( translated_message );
-        } else {
-            return default_val;
         }
+        // co-op P1-3: ask a remote player through their UI channel
+        bool answer = default_val;
+        if( actor->get_const_character() &&
+            coop_ui::route_query_yn( *actor->get_const_character(),
+                                     message.evaluate( d ).translated(), default_val, answer ) ) {
+            return answer;
+        }
+        return default_val;
     };
 }
 

@@ -564,3 +564,7 @@ Proposed, for owner decision.
 See `08a_unresolved_clock_rereview.md`:
 - 89 rows reviewed: 83 MANUALLY REVIEWED PROPOSAL, 6 UNRESOLVED (Sky Island raid timer ×5, portal-dungeon escalation ×1). No approvals.
 - The Xedra time-manipulation flag from `07c` is resolved by evidence; owner confirmation is requested.
+
+---
+
+**Follow-up:** P1-3 (`P1-3_player_foundation.md`) implements the engine foundations for R4 (per-player join setup), R5 (movement events for remote players), R6 (PREVENT_DEATH for remote players; AVATAR_DEATH not yet) and part of R7 (content messages, queries and EOC menus routed to a per-player UI sink). It also adds the player identity and lookup layer. The findings above are unchanged as a record.

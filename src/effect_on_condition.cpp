@@ -18,6 +18,7 @@
 #include "character.h"
 #include "character_id.h"
 #include "condition.h"
+#include "coop_events.h"
 #include "creature.h"
 #include "debug.h"
 #include "debug_capture.h"
@@ -91,6 +92,7 @@ void effect_on_conditions::check_consistency()
 void effect_on_condition::load( const JsonObject &jo, std::string_view src )
 {
     mandatory( jo, was_loaded, "id", id );
+    coop_events::note_eoc_definition( id, jo ); // co-op P1-3: player-scope classification
     optional( jo, was_loaded, "eoc_type", type, eoc_type::NUM_EOC_TYPES );
     if( jo.has_member( "recurrence" ) ) {
         if( type != eoc_type::NUM_EOC_TYPES && type != eoc_type::RECURRING ) {

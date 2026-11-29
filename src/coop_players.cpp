@@ -3,8 +3,10 @@
 #include <algorithm>
 #include <map>
 
+#include "avatar.h"
 #include "character.h"
 #include "coop_clock.h"
+#include "coop_events.h"
 #include "game.h"
 #include "map.h"
 #include "npc.h"
@@ -22,6 +24,8 @@ namespace
 
 struct registry_entry {
     intent_source *source = nullptr;
+    int slot = 0;
+    life_state state = life_state::alive;
     // Moves Character::process_turn() granted for the next turn, spread over
     // its ticks. Empty until the first upkeep: the first turn uses speed.
     bool has_pending = false;
@@ -42,11 +46,34 @@ stats &mutable_stats()
 
 } // namespace
 
-void add_player( npc &who, intent_source *source )
+int add_player( npc &who, intent_source *source, int slot )
 {
+    std::map<character_id, registry_entry> &r = registry();
+    auto existing = r.find( who.getID() );
+    if( existing != r.end() ) {
+        existing->second.source = source;
+        return existing->second.slot;
+    }
+    bool used[max_players + 1] = {};
+    for( const auto &entry : r ) {
+        used[entry.second.slot] = true;
+    }
+    if( slot == 0 ) {
+        for( int s = host_slot + 1; s <= max_players; ++s ) {
+            if( !used[s] ) {
+                slot = s;
+                break;
+            }
+        }
+    }
+    if( slot <= host_slot || slot > max_players || used[slot] ) {
+        return 0;
+    }
     registry_entry e;
     e.source = source;
-    registry()[who.getID()] = e;
+    e.slot = slot;
+    r[who.getID()] = e;
+    return slot;
 }
 
 void remove_player( character_id id )
@@ -64,6 +91,11 @@ bool any()
     return !registry().empty();
 }
 
+bool multiplayer_active()
+{
+    return !registry().empty();
+}
+
 bool is_player_controlled( character_id id )
 {
     const std::map<character_id, registry_entry> &r = registry();
@@ -72,11 +104,107 @@ bool is_player_controlled( character_id id )
 
 std::vector<character_id> players()
 {
-    std::vector<character_id> ids;
+    std::vector<std::pair<int, character_id>> by_slot;
     for( const auto &entry : registry() ) {
-        ids.push_back( entry.first );
+        by_slot.emplace_back( entry.second.slot, entry.first );
+    }
+    std::sort( by_slot.begin(), by_slot.end() );
+    std::vector<character_id> ids;
+    ids.reserve( by_slot.size() );
+    for( const auto &entry : by_slot ) {
+        ids.push_back( entry.second );
     }
     return ids;
+}
+
+bool is_player_character( const Character &c )
+{
+    return c.is_avatar() || is_player_controlled( c.getID() );
+}
+
+int slot_of( character_id id )
+{
+    if( !id.is_valid() ) {
+        return 0;
+    }
+    const std::map<character_id, registry_entry> &r = registry();
+    auto it = r.find( id );
+    if( it != r.end() ) {
+        return it->second.slot;
+    }
+    return id == get_avatar().getID() ? host_slot : 0;
+}
+
+Character *find_player( int slot )
+{
+    if( slot == host_slot ) {
+        return &get_avatar();
+    }
+    for( const auto &entry : registry() ) {
+        if( entry.second.slot == slot ) {
+            return g->find_npc( entry.first );
+        }
+    }
+    return nullptr;
+}
+
+Character *find_player( character_id id )
+{
+    const int slot = slot_of( id );
+    return slot == 0 ? nullptr : find_player( slot );
+}
+
+player_info info( int slot )
+{
+    player_info pi;
+    if( slot == host_slot ) {
+        const avatar &u = get_avatar();
+        pi.slot = host_slot;
+        pi.id = u.getID();
+        pi.is_host = true;
+        pi.state = u.is_dead_state() ? life_state::dead : life_state::alive;
+        return pi;
+    }
+    for( const auto &entry : registry() ) {
+        if( entry.second.slot == slot ) {
+            pi.slot = slot;
+            pi.id = entry.first;
+            pi.state = entry.second.state;
+            return pi;
+        }
+    }
+    return pi;
+}
+
+std::vector<player_info> active_players()
+{
+    std::vector<player_info> out;
+    out.push_back( info( host_slot ) );
+    for( const character_id &id : players() ) {
+        out.push_back( info( slot_of( id ) ) );
+    }
+    return out;
+}
+
+life_state get_life_state( int slot )
+{
+    return info( slot ).state;
+}
+
+void mark_dead( character_id id )
+{
+    auto it = registry().find( id );
+    if( it != registry().end() ) {
+        it->second.state = life_state::dead;
+    }
+}
+
+void mark_alive( character_id id )
+{
+    auto it = registry().find( id );
+    if( it != registry().end() ) {
+        it->second.state = life_state::alive;
+    }
 }
 
 void turn_upkeep( map &m, npc &who )
@@ -125,6 +253,7 @@ void tick( int tick_in_turn, int ticks_per_turn )
         if( who->has_effect( effect_sleep ) || entry.source == nullptr ) {
             continue;
         }
+        const tripoint_abs_ms before_pos = who->pos_abs();
         // A bounded number of intents per tick, so a misbehaving source that
         // reports "acted" without spending moves cannot spin forever.
         for( int i = 0; i < 8 && who->get_moves() > 0; ++i ) {
@@ -132,6 +261,11 @@ void tick( int tick_in_turn, int ticks_per_turn )
                 break;
             }
             ++st.actions;
+        }
+        // P1-3: the avatar's movement events (avatar_moves, avatar_enters_omt)
+        // are only sent for the avatar; send the player-targeted equivalent.
+        if( who->pos_abs() != before_pos ) {
+            coop_events::notify_player_moved( *who, before_pos );
         }
     }
 }

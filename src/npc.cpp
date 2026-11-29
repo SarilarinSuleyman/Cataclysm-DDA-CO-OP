@@ -19,6 +19,7 @@
 #include "bodypart.h"
 #include "catacharset.h"
 #include "character.h"
+#include "coop_events.h"
 #include "character_attire.h"
 #include "character_id.h"
 #include "character_martial_arts.h"
@@ -3313,6 +3314,10 @@ void npc::die( map *here, Creature *nkiller )
     if( dead ) {
         // We are already dead, don't die again, note that npc::dead is
         // *only* set to true in this function!
+        return;
+    }
+    // co-op P1-3: a remote player's own PREVENT_DEATH hooks; true = survived
+    if( coop_events::on_player_character_dying( *this, nkiller ) ) {
         return;
     }
     prevent_death_reminder = false;

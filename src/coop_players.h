@@ -18,6 +18,18 @@
 //     character's intent source while it has moves.
 // The registry is empty unless a test or benchmark fills it, so normal play is
 // unaffected. See docs/coop/P1-2_multiplayer_simulation.md.
+//
+// P1-3 adds player identity on top of the registry
+// (docs/coop/P1-3_player_foundation.md):
+//   - every player has a stable slot: 1 = host (the avatar), 2..4 = remote
+//     players (registered npc objects). The slot is the identity later
+//     networking uses; the character_id is the in-world identity.
+//   - lookups by slot or by character_id never fall back to the host: an
+//     unknown id or an empty slot returns nullptr / slot 0.
+//   - each player has a life state (alive / dead) that is tracked separately
+//     from the session: a remote player's death does not end the game.
+// "Multiplayer active" means at least one remote player is registered; with
+// none registered every query below behaves like vanilla single-player.
 
 #include <vector>
 
@@ -43,12 +55,58 @@ class intent_source
         virtual intent_result act( npc &who ) = 0;
 };
 
-void add_player( npc &who, intent_source *source );
+// Player slots: 1 = host, 2..max_players = remote players.
+constexpr int host_slot = 1;
+constexpr int max_players = 4;
+
+enum class life_state {
+    alive,
+    dead,
+};
+
+struct player_info {
+    int slot = 0;                 // 0 = not a player
+    character_id id;
+    bool is_host = false;
+    life_state state = life_state::alive;
+};
+
+// Registers a remote player in the lowest free slot (2..4), or in `slot` when
+// given. Returns the slot, or 0 when no slot is free or the requested slot is
+// taken (nothing is registered then). Re-registering a known id keeps its slot.
+int add_player( npc &who, intent_source *source, int slot = 0 );
 void remove_player( character_id id );
 void clear();
 bool any();
+// True when at least one remote player is registered.
+bool multiplayer_active();
+// True for a registered remote player (alive or dead). Never true for the host.
 bool is_player_controlled( character_id id );
+// Remote player ids, ordered by slot.
 std::vector<character_id> players();
+
+// ---- identity and lookup (P1-3) ----
+// True for the host avatar and for registered remote players.
+bool is_player_character( const Character &c );
+// Slot of a player character id: host_slot for the avatar's id, 2..4 for a
+// registered remote player, 0 otherwise.
+int slot_of( character_id id );
+// The character in a slot, or nullptr when the slot is empty or the remote
+// player's npc object is not currently loaded. Slot 1 is the avatar.
+Character *find_player( int slot );
+// The player character with this id, or nullptr: never the host unless `id`
+// is the host's id.
+Character *find_player( character_id id );
+// Host plus remote players, ordered by slot. Dead players are included.
+std::vector<player_info> active_players();
+player_info info( int slot );
+
+// ---- life state (P1-3) ----
+life_state get_life_state( int slot );
+// Records a remote player's death; the registry entry and slot are kept.
+void mark_dead( character_id id );
+// Returns a dead remote player to alive (revival rules come later).
+void mark_alive( character_id id );
 
 // do_turn() NPC loop: per-turn upkeep instead of process_npc_turn().
 void turn_upkeep( map &m, npc &who );
