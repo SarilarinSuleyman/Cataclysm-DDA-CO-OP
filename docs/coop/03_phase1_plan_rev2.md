@@ -242,7 +242,13 @@
   - NPC-heavy and monster-heavy encounters
   - geographically separated players
   - memory overhead
-- **Open before coding:** `06` §9 proposals (timeouts, automatic action, driving default, exit rules for manual combat, Safe Mode defaults).
+- ~~**Open before coding:** `06` §9 proposals (timeouts, automatic action, driving default, exit rules for manual combat, Safe Mode defaults).~~
+- **Q13 (`06` §11):** timeouts, automatic actions, exit rules (automatic: a 50-round grace period; manual: no automatic exit), individual Safe Mode settings and the driving default are **decided**. **Still open before coding:**
+  - driver timeout behaviour (`07` §1.3)
+  - cruise control for npc-backed drivers (`07` §1.1)
+  - manual-combat edge cases (`06` §11 item 2)
+  - the round-pace floor (`06` §11.1)
+- **Fast-forward interruptions** (P1-6 and this step): classification in `07` §2, awaiting approval.
 
 ## P1-4: Transport abstraction, headless simulation process, bot clients
 

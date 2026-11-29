@@ -241,7 +241,9 @@
     - Safe ongoing activities continue automatically while the shared turns progress.
     - If a threat appears near that player, the character responds through the normal shared turn system.
 
-## 9. Submission timeouts, automatic actions and edge cases (proposed defaults; awaiting approval)
+## 9. Submission timeouts, automatic actions and edge cases
+
+*Status: §9.1–§9.3 approved by Q13 #1. The exit rules in §9.4 items 4–5 are replaced by Q13 #2 (§11). §9.4 items 6–7 are confirmed by Q13 #3–#4. The driving default in §9.2 is pending the audit in `07` §1. See §11.*
 
 ### 9.1 Who must submit in a round
 
@@ -332,3 +334,50 @@
 | P1-2: per-tick creature experiment (off) | — | **Kept off** | Option A needs per-turn creature processing (the P1-2 recommendation). |
 | Safe Mode as a single-player, avatar-only prompt | — | **Superseded for co-op** | Per-player, host-evaluated conditions (Q12 #3). Blocking prompts become non-blocking notices (P1-3). |
 
+## 11. Decision Q13 (owner, 2026-11-29)
+
+1. **Timeouts and automatic actions: approved as proposed (§9.1–§9.3).**
+   - Timeouts:
+     - 30 s round submission timeout, configurable 5–300 s
+     - **inactive** after 2 consecutive timeouts, then a 5 s window per round
+     - any valid submission clears the inactive status at once
+   - Automatic actions:
+     - threatened players **hold position and wait**; CDDA dodge and block stay active
+     - **no automatic attacks**
+     - safe long activities continue automatically
+     - disconnected players never block a round
+   - **Requirement:** inactive-player handling must not create an infinite wait (§11.1).
+2. **Exit rules: automatic and manual combat are distinguished.**
+   - **Automatically started combat:**
+     - every player must be free of relevant hostile threats
+     - after the last threat disappears, wait **50 shared combat rounds**, then return to real time automatically
+   - **Manually started combat:**
+     - **never ends automatically** after 50 rounds; it stays until players request an exit
+     - an exit request never ends combat while any player is threatened
+     - the host decides
+   - **The 50-round grace period is a separate session rule.** It does **not** depend on `AUTOSAFEMODE` or `AUTOSAFEMODETURNS`; the original Safe Mode settings keep their original purposes. *(Replaces the proposals in §9.4 items 4–5.)*
+   - **Open (proposed):**
+     - If a hostile threat appears **during** a manually started combat, the session stays manual: no automatic exit, even after that threat is gone, until players request an exit.
+     - The 50-round grace period is configurable per session (proposed range 10–600 rounds, default 50).
+3. **Individual Safe Mode settings: approved.**
+   - The host evaluates each player's distance, rules and ignore list separately.
+   - A player with Safe Mode disabled does not trigger combat themselves, but joins when another player triggers it.
+   - One player's ignore list never suppresses another player's detection.
+4. **Driving:** vanilla default kept. Safe Mode detection while driving (`SAFEMODEVEH`) stays **off by default**. The driver still joins combat triggered by others. No separate vehicle timeline.
+5. **Driver timeout behaviour: not decided.** Audit and recommendation in `07` §1, for approval.
+6. **Fast-forward interruptions:** a complete classification was requested. It is in `07` §2: emergencies vs notices vs ordinary long-term processes; not every negative effect.
+7. **Remaining world-time audits:** done per item in `07` §3, `07a` and `07b`, for review before implementation. No broad global multiplier.
+
+### 11.1 Why inactive handling cannot wait forever (design argument; to be tested in the prototype)
+
+- **Bounded wait per round.** The host's round timer runs **on the host**, independent of client messages.
+  - Each round waits at most the longest remaining window among the players who must submit: ≤ 300 s by the configured maximum, 5 s for inactive players, **0 s** for disconnected players and for players who do not need to submit (§9.1).
+  - A menu, a dropped connection or silence cannot extend the window.
+- **Termination.** Every round therefore resolves in bounded real time, and resolution always advances action time by exactly one action second. No state waits on a player without a timer.
+- **The host's own avatar** follows the same rules. A host stepping away from the keyboard cannot block the session either.
+- **Residual effect, not a block:**
+  - A connected player who submits a valid action just before each timeout keeps the round at up to 30 s, indefinitely.
+  - That is bounded per round, but can slow a session. No mitigation was requested; recorded as a known behaviour.
+- **Related open point:** when **no** player needs to submit (everyone is in debt, asleep or in an activity), rounds resolve as fast as the host computes them, which is vanilla turn-based behaviour (e.g. a sleeping player).
+  - Proposed: keep vanilla behaviour, so there is **no** real-time floor per round.
+  - Alternative: a minimum round time, for example so remote clients render a consistent pace.

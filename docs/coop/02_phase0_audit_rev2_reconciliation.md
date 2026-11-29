@@ -246,3 +246,10 @@ Full record, review and open points: `06_combat_mode_design.md`.
   - **Q7:** kept in exploration; in combat, action pacing follows resolved rounds.
   - **Q10 #13:** refined. Bleeding is no longer part of the danger predicate.
   - **Kept:** Q2, Q8, Q9.
+- **Decision Q13 (owner, 2026-11-29; `06` §11, `07`):**
+  - Timeouts and automatic actions are approved: 30 s (5–300), inactive after 2 timeouts, then 5 s; hold position, no automatic attacks; activities continue.
+  - Exit rules distinguish automatic combat (50-round grace after the last threat, a separate session rule not tied to `AUTOSAFEMODE`) from manual combat (no automatic exit; a request is refused while anyone is threatened; the host decides).
+  - Individual Safe Mode settings are confirmed, and `SAFEMODEVEH` stays off by default.
+  - The driver timeout is pending the audit (`07` §1).
+  - The fast-forward interruption classification and the remaining world-time audits are delivered in `07`/`07a`/`07b` for review.
+- **New finding (`07` §1.1):** vanilla cruise control works only for the avatar (`player_is_driving_this_veh` checks `get_player_character()`). Vehicles driven by players 2–4 coast to a stop. This is a co-op correctness issue, added to the combat-mode prototype's open items.
