@@ -19,7 +19,7 @@
 | Player-targeted events | Done for session setup, movement and delayed/recurring EOCs. Death hooks: PREVENT_DEATH only (§5). |
 | Player-targeted UI | Done for content messages, yes/no queries and EOC menus, through a sink interface for the future network layer. |
 | Remote death ≠ session death | Done. A remote player's death is recorded per player; the world continues. Host death still ends the session (vanilla). |
-| Single-player intact | Done. Tested; full upstream suite in §8. |
+| Single-player intact | Done. Tested; full upstream suite: only the 4 known upstream failures (§8). |
 | P1-2 regressions pass | Done: all 9 P1-1/P1-2 test cases and 1,296 assertions unchanged. |
 | New tests pass | 6 test cases, 201 assertions, two seeds. |
 | Performance | Turn-time means within noise; per-player phase cost +~45 µs per remote movement event; data load time unchanged (§9). |
@@ -188,7 +188,7 @@ Upstream files: 31 lines added and 6 removed, in 4 files. Each hook carries a `c
 | P1-2 regression (G) | `"[coop_players]"` | All passed: 215 assertions in 2 test cases (unchanged) |
 | P1-1 regression (G) | `"[coop_clock]"` | All passed: 1,081 assertions in 7 test cases (unchanged) |
 | Ordering | `"[coop_p13],[coop_players],[coop_clock]"`; `"[coop_p13],[gates],[coop_players]"` | All passed (1,497 and 485 assertions) |
-| Full upstream suite, all co-op options off | `./tests/cata_test --rng-seed 20261129` | running at commit time; result recorded in the next commit |
+| Full upstream suite, all co-op options off | `./tests/cata_test --rng-seed 20261129` | **2,285 test cases: 2,281 passed, 4 failed** (34,172,476 of 34,172,483 assertions; 28 min 25 s). The 4 failures are the known order- and seed-dependent upstream ones: `memorials`, `available_reloadables`, `monster_speed_description`, `achievements_tracker` (same list as the P1-1 and P1-2 gates). **No new failure.** |
 
 ---
 
