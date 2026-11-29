@@ -21,6 +21,13 @@ env:
   # Build release-only vcpkg dependencies (disk space), as msvc-full-features.yml.
   VCPKG_OVERLAY_TRIPLETS: ${{ github.workspace }}\.github\vcpkg_triplets
   COOP_TEST_TAGS: '[coop_p16],[coop_p15],[coop_p14],[coop_p13],[coop_players],[coop_clock]'
+  # Graphical tileset for the package: UltiCa ("UltimateCataclysm", the game's
+  # default TILES option) from I-am-Erk/CDDA-Tilesets, pinned to the newest
+  # commit that predates this fork's game base (CleverRaven 5ade8a35,
+  # 2026-11-28): eab55f0e, 2026-11-25. Upstream releases compose the same
+  # tileset from that repository's master at release time.
+  ULTICA_REPO: I-am-Erk/CDDA-Tilesets
+  ULTICA_REF: eab55f0e2e4686345e1fbc4b1ce8f2bb1b459bed
 
 jobs:
   compile-shaders:
@@ -37,9 +44,74 @@ jobs:
         artifact-name: coop-cdda-shaders
         retention-days: "1"
 
+  compose-ultica:
+    name: Compose UltiCa tileset
+    runs-on: ubuntu-24.04
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+        sparse-checkout: |
+          tools/gfx_tools
+          tools/coop_client/windows
+
+    - name: Check out the pinned tileset sources
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        repository: ${{ env.ULTICA_REPO }}
+        ref: ${{ env.ULTICA_REF }}
+        path: build-tilesets
+        fetch-depth: 1
+        persist-credentials: false
+        sparse-checkout: |
+          gfx/UltimateCataclysm
+          LICENSE.txt
+          readme.md
+
+    - name: Install compose dependencies
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y libvips42
+        python3 -m pip install --break-system-packages pyvips
+
+    - name: Compose UltimateCataclysm with this game version's compose.py
+      run: |
+        SOURCE="$GITHUB_WORKSPACE/build-tilesets/gfx/UltimateCataclysm"
+        DEST="$GITHUB_WORKSPACE/tileset-out/UltimateCataclysm"
+        mkdir -p "$DEST"
+        # Same arguments as the release workflow (compose-tilesets.yml).
+        python3 tools/gfx_tools/compose.py --use-all --obsolete-fillers --feedback CONCISE --loglevel INFO "$SOURCE" "$DEST"
+        cp -v "$SOURCE/tileset.txt" "$DEST/"
+        [ -f "$SOURCE/fallback.png" ] && cp -v "$SOURCE/fallback.png" "$DEST/"
+        [ -f "$SOURCE/layering.json" ] && cp -v "$SOURCE/layering.json" "$DEST/"
+        # Licence (CC BY-SA 3.0) and attribution travel with the tileset.
+        cp -v build-tilesets/LICENSE.txt "$DEST/LICENSE-CDDA-Tilesets.txt"
+        {
+          echo "UltiCa (Ultimate Cataclysm) tileset"
+          echo "Source:  https://github.com/$ULTICA_REPO (gfx/UltimateCataclysm)"
+          echo "Commit:  $ULTICA_REF ($(git -C build-tilesets log -1 --format=%cd --date=iso))"
+          echo "Licence: Creative Commons Attribution-ShareAlike 3.0 Unported"
+          echo "         https://creativecommons.org/licenses/by-sa/3.0/ (see LICENSE-CDDA-Tilesets.txt)"
+          echo "Authors: the Cataclysm: DDA tileset contributors (see the source repository history)."
+          echo "Composed for this package with tools/gfx_tools/compose.py from the game sources;"
+          echo "the sprites are unchanged, only arranged into sheets."
+        } > "$DEST/CREDITS-UltiCa.txt"
+        cat "$DEST/CREDITS-UltiCa.txt"
+
+    - name: Check the composed tileset
+      run: python3 tools/coop_client/windows/check_tileset.py tileset-out/UltimateCataclysm UltimateCataclysm
+
+    - name: Store the tileset
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+      with:
+        name: coop-tileset-ultica
+        path: tileset-out/UltimateCataclysm
+        retention-days: 1
+        if-no-files-found: error
+
   windows:
     name: Windows build, tests and package
-    needs: compile-shaders
+    needs: [compile-shaders, compose-ultica]
     runs-on: windows-2022
     timeout-minutes: 350
 
@@ -53,6 +125,12 @@ jobs:
       with:
         name: coop-cdda-shaders
         path: data/shaders
+
+    - name: Fetch the UltiCa tileset into gfx
+      uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+      with:
+        name: coop-tileset-ultica
+        path: gfx/UltimateCataclysm
 
     - name: Mark shader artifacts fresh
       shell: bash
@@ -159,13 +237,16 @@ jobs:
         if ($p.ExitCode -ne 0) { exit 1 }
         $s = Start-Process -FilePath .\coop-package\coop_net_selftest.exe -WorkingDirectory coop-package -PassThru -Wait -NoNewWindow
         if ($s.ExitCode -ne 0) { exit 1 }
+        # The graphical tileset is in the package and complete.
+        python tools\coop_client\windows\check_tileset.py coop-package\gfx\UltimateCataclysm UltimateCataclysm
+        if ($LASTEXITCODE -ne 0) { exit 1 }
         # The package must not contain generated caches (see package.ps1).
         $fb = @(Get-ChildItem coop-package -Recurse -Filter '*.fb' -File)
         if ($fb.Count -gt 0 -or (Test-Path coop-package\data\cache) -or (Test-Path coop-package\cache)) {
           Write-Output "Generated cache files found in the package: $($fb.Count)"
           exit 1
         }
-        "PASSED  packaged cataclysm-tiles.exe and coop_net_selftest.exe start from the package folder; no generated data caches shipped" | Out-File -Append -Encoding ascii coop-test-summary.txt
+        "PASSED  packaged cataclysm-tiles.exe and coop_net_selftest.exe start from the package folder; UltiCa tileset complete in gfx\UltimateCataclysm; no generated data caches shipped" | Out-File -Append -Encoding ascii coop-test-summary.txt
         Copy-Item coop-test-summary.txt coop-package\TESTS-PASSED.txt
         Get-Content coop-test-summary.txt
 

@@ -18,6 +18,13 @@ delete its data\cache folder (or use this new package): that earlier package
 wrongly contained a cache made on the build machine.
 
 
+Graphics: the package includes the UltiCa ("UltimateCataclysm") tileset in
+gfx\UltimateCataclysm, the game's default tileset, so both windows start with
+it. Other choices: Settings -> Options -> Graphics -> "Choose tileset".
+UltiCa is CC BY-SA 3.0 (gfx\UltimateCataclysm\CREDITS-UltiCa.txt and
+LICENSE-CDDA-Tilesets.txt).
+
+
 1. Quick network check (1 minute, optional)
 -------------------------------------------
 Double-click Run-Network-Selftest.bat. It must end with "RESULT: all checks
