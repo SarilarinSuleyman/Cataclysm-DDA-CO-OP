@@ -63,6 +63,7 @@
 **Dependencies:**
 - P1-0 → P1-1 → P1-2 → (P1-3 ∥ P1-4) → P1-5 → P1-6
 - *Amended 2026-11-29 (Q9): P1-0 → P1-1 → P1-2 → P1-3 → **clock separation** → P1-4 → P1-5 → P1-6. P1-3 and P1-4 are no longer parallel, because the clock separation sits between them.*
+- *Amended 2026-11-29 (Q11, combat mode, `06`):* combat mode is a recorded design direction and **not scheduled**. Proposed placement, awaiting the owner (`06` §5 item 10): a single-process combat-mode prototype with scripted players **after the clock separation and before P1-4**, because the turn barrier shapes the P1-4/P1-5 intent and ack protocol. Not started.
 - P1-7 can run in parallel at any time.
 - P1-8 starts after P1-2, using its harness, and can run in parallel with P1-4 and later.
 
@@ -186,6 +187,8 @@
 
 ## P1-3: Decide/execute UI split spike
 
+> **Note (Q11, `06` §2):** in combat mode, an open menu delays only that player's round submission (bounded by the round timeout), never the world. The snapshot and revalidation design is still required, because the other players resolve in the same round. P1-3's scope is unchanged.
+
 - **Goal:** prove that a menu can collect all of a choice's parameters on the client and the host can execute them as one atomic intent, **without the world pausing and without stale item references**.
 - **Scope (three representative flows):**
   1. pickup from a tile with several items
@@ -261,6 +264,8 @@
 - **Risk / fallback:** hashing every submap each turn is too costly. Fallback: rotate hashes over submaps, with a full sweep every N seconds.
 
 ## P1-6: Fast-forward consent and danger stop
+
+> **Note (Q11, `06`):** fast-forward is unavailable while combat mode is active. The danger predicate here and the combat-mode trigger are proposed to be **one host-side, per-player threat predicate** (`06` §5 item 7).
 
 - **Goal:** the approved time-skip model, on top of P1-1/P1-2 (and P1-4 when networked).
 - **Implementation goals:**

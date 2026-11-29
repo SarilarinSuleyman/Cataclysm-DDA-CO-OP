@@ -422,3 +422,14 @@ Most CDDA systems run either from a **calendar timestamp** or as **one call per 
 ### 6.8 Superseded table
 
 The first proposed table (2026-11-29, before Q10) is replaced by §6.3 B above. Its rows on monster wandering, NPC travel, fire, scent and first aid were proposals that Q10 has now decided. They are kept in git history (commit `2efac5a`).
+
+### 6.9 Combat mode and the two clocks (Q11; see `06`)
+
+- In **exploration mode**, everything in §6.3 B applies unchanged.
+- In **shared turn-based combat mode**, action time advances **one action second per resolved round**, not per real second.
+  - World time keeps advancing with the resolved rounds. The proposal is `S_w` world seconds per round (Q10-consistent); this is open (`06` §5 item 1).
+  - World-paced systems do not freeze during combat.
+  - Fast-forward is unavailable.
+- **Scheduler:** in combat mode, the P1-1 clock releases ticks at the **turn barrier** instead of by real time. Leaving combat re-anchors the clock (as after a pause).
+- The action-clock counters required by `05` §2 count **resolved action turns** in both modes, so fuses, bleeding and cooldowns keep their per-action-turn meaning in combat mode.
+

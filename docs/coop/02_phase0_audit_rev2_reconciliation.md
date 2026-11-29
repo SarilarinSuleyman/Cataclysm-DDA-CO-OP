@@ -204,3 +204,26 @@ Full record and classification: `04_world_time_scale_and_p1-1_design.md` §6 (de
   - `once_every()` and the effect tick checks break when world time advances in jumps.
   - Mitigation: the clock-separation step adds an action clock and the interval-based cadence check (`05` §3), with the 24 h/day setting as an exact regression baseline.
 
+## K. Combat mode: real-time exploration and shared turn-based combat (owner, 2026-11-29, decision Q11)
+
+Full record, review and open points: `06_combat_mode_design.md`.
+
+- **Decision:**
+  - The game runs in real time by default.
+  - A Safe Mode threat (automatic) or any player (manual) switches **the whole session** into **one shared turn-based mode**.
+  - That mode is host-authoritative, has no per-player timelines, and does **not** pause the world.
+  - All players return to real time together.
+  - Up to 4 players.
+- **Kept:**
+  - host authority with intents only
+  - 4 players
+  - all content and mods
+  - Q7–Q10 action/world-time separation
+  - fast-forward rules (not available in combat mode)
+- **Amends:**
+  - **Phase 0 §5 "no lockstep" and the `01` verdict that lockstep is incompatible with real time** now apply to **exploration mode only**. Combat mode adds a host-side **turn barrier** (all players submit, then the round resolves). Exploration stays real-time.
+- **Conflicts flagged for confirmation** (`06` §4):
+  - **Q1 "nobody else is forced to wait"** and the long-term **independent player locations** guarantee (Q4 guardrail, P1-8). Under Q11, a fight anywhere puts every player, however far away, on turn pacing.
+  - **Q3 disconnect handling:** a disconnected character needs an automatic action each round so the barrier never blocks.
+- **New risk R17:** combat triggering depends on per-player threat detection, but Safe Mode, monster info, scent and sound markers are avatar-only today (P1-2 report §8). The threat check must be made per player on the host before combat mode can be global.
+- **Effect on R5/R15 (host CPU):** while combat mode is active there are no real-time deadlines, so heavy fights cost round-resolution latency instead of tick overruns. The real-time budget still applies in exploration mode.
