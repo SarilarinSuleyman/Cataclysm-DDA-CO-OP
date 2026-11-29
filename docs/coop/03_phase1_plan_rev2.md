@@ -90,6 +90,8 @@
 
 ## P1-1: Clock-driven scheduler (single-player only)
 
+> **Amended 2026-11-29 (Q8):** the primary target is a **5-hour real day** (S_w = 4.8). 24 h (1:1) is optional and the baseline. The 1–5 h range and the 1 h/day target are withdrawn; see `04` §6. P1-1's historical results, including 1 h/day, are unchanged.
+>
 > **Amended 2026-11-28:** P1-1 must support a configurable world-time scale S (1–5 real hours per in-game day, baseline S = 1 kept as default) without a later scheduler rewrite. The authoritative design is `04_world_time_scale_and_p1-1_design.md` §2. Where it differs from the text below, `04` wins:
 > - The scheduler ticks in **game time**, and only the WorldClock knows S and F.
 > - Player-character moves accrue per tick. Monsters and NPCs keep per-turn processing in P1-1; per-tick world entities are an outstanding item.
@@ -130,7 +132,10 @@
 ## P1-1 follow-ups (approved as separate steps, not started)
 
 - **P1-1a: per-tick monster and NPC processing experiment.** Approved by the owner on 2026-11-28 as a separate measured experiment; see `04` §5.
-- **World time vs action pace (decision Q7).** A recorded architectural requirement; see `04` §4. It needs its own scheduled, measured step, to be planned with the owner before implementation.
+- **World time vs action pace (decisions Q7 and Q8).** A recorded architectural requirement; see `04` §4 and §6.
+  - It needs its own scheduled, measured step, to be planned with the owner before implementation.
+  - Prerequisite: the owner-approved system classification (`04` §6.3), covering monster and NPC AI, combat effects, bleeding, stun, vehicle movement and timed events.
+  - Measured at 5 h/day as the primary target, 24 h/day as the baseline, with 1, 2 and 4 players.
 
 ## P1-2: N characters in one process, scripted (1 / 2 / 4)
 
@@ -250,7 +255,7 @@
     - a modal opening
     - any player declining
   - **Solo path (decision Q2):** when exactly one player is connected, Proposed goes straight to FastForward with no consent step. The danger stop still applies.
-  - Per-player long activities run at 1:1 when fast-forward is not agreed, sleep included (decision Q1). Nobody else is forced to wait. **No personal activity speed multipliers.**
+  - Per-player long activities run at 1:1 when fast-forward is not agreed, sleep included (decision Q1). *(Under Q8, "1:1" means the normal world-time rate of the chosen setting, without fast-forward; to be confirmed, `04` §6.5 item 5.)* Nobody else is forced to wait. **No personal activity speed multipliers.**
   - Players can interrupt or leave a long activity and do other things wherever CDDA's activity mechanics allow. The prototype uses the existing activity cancel and resume behaviour; it adds no new resume rules.
   - **Disconnect (decision Q3):**
     - Shared fast-forward stops immediately.
@@ -275,7 +280,7 @@
   - A player interrupts a long craft, walks away, and resumes it later, matching single-player behaviour.
 - **Success criteria:**
   - 100% of the scripted danger cases stop fast-forward in ≤ 1 game turn.
-  - The fast-forward rate is reported in game-hours per real minute at N = 1, 2 and 4.
+  - The fast-forward rate is reported in game-hours per real minute at N = 1, 2 and 4, at the 5 h/day setting (primary) and at 24 h/day (baseline).
 - **Design inputs:** decided (Q1–Q3, reconciliation §G). Still to specify before P1-6: what happens when the grace period expires. Q3 says the character remains, so expiry must not remove it; propose options at P1-6 time.
 
 ## P1-7: EOS validation (standalone test app, separate from the game)
@@ -333,6 +338,11 @@
 ---
 
 ## 2. Performance measurement matrix (all prototypes)
+
+**World-time settings (Q8, 2026-11-29):**
+- **5 h/day is the primary performance target** for every future prototype.
+- 24 h/day is the baseline where useful.
+- 1 h/day is not required unless the owner explicitly reconsiders. Earlier 1 h/day results stay as historical experiments.
 
 | Metric | 1 player | 2 players | 4 players | Prototypes |
 |---|---|---|---|---|

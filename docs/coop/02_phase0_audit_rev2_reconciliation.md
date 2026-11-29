@@ -122,7 +122,7 @@ The original wording is kept below as the record of what was asked.
 The owner added a requirement when authorising P1-1. Full text and design are in `04_world_time_scale_and_p1-1_design.md`.
 
 - **What it adds:**
-  - One complete in-game day becomes configurable as **1–5 real hours**, so the world-time scale is S = 4.8–24 game seconds per real second.
+  - One complete in-game day becomes configurable as **1–5 real hours**, so the world-time scale is S = 4.8–24 game seconds per real second. *(Superseded by §J, 2026-11-29: primary target 5 h, optional 24 h; 1–5 h range and 1 h/day withdrawn.)*
   - It applies consistently to every time-dependent system.
   - The host is authoritative, and one scale is shared by all players.
   - Input and network stay independent of S.
@@ -133,7 +133,7 @@ The owner added a requirement when authorising P1-1. Full text and design are in
 - **Open question for the owner (Q7):**
   - Scaling "creature actions" with S makes movement and combat S times faster in real time. At 1 h/day, a speed-100 character takes about 24 actions per real second.
   - Confirm this is intended, or say whether only the day/night and world clocks should scale. The second option needs a separate design. See `04` §1.3.
-- **New risk R15:** CPU budget per game turn is 1/S real seconds, which is 41.7 ms at 1 h/day. P1-0 single-player fixtures already exceed this occasionally (combined p99 about 30 ms, max 55 ms; npcs_20 max 72 ms). Multiplayer adds more per-player work. P1-1 and P1-2 measure overruns.
+- **New risk R15** *(restated in §J)*: CPU budget per game turn is 1/S real seconds, which is 41.7 ms at 1 h/day. P1-0 single-player fixtures already exceed this occasionally (combined p99 about 30 ms, max 55 ms; npcs_20 max 72 ms). Multiplayer adds more per-player work. P1-1 and P1-2 measure overruns.
 
 ### H.1 Answer to Q7 (owner, 2026-11-28)
 
@@ -156,3 +156,27 @@ The owner added a requirement when authorising P1-1. Full text and design are in
   - They still need measuring. P1-1 measured about 3 ms per game turn for one walking player in single-player; for 4 players this must be measured in P1-2, not extrapolated.
 - **Effect on EOS (P1-7):** the lobby test uses 4 members.
 - **Effect on multiple areas (P1-8):** with at most 4 players there are at most 4 independent player areas, so the area tests use 1, 2 and 4 areas.
+
+## J. Time model refined: 5-hour day is the primary target (owner, 2026-11-29)
+
+Full record and classification: `04_world_time_scale_and_p1-1_design.md` §6 (decision Q8).
+
+- **Primary target:** one 24-hour in-game day = **5 real hours** (`S_w = 4.8`).
+- **Optional:** 24 real hours (1:1) stays as a slower setting and benchmark baseline.
+- **Withdrawn:** the 1–5 h range is no longer required, and 1 h/day is not a target. The 1 h/day measurements in P1-1 and P1-2 stay as historical experiments; those reports are unchanged.
+- **Clocks stay separate (Q7):**
+  - At 5 h/day, player movement, combat, attacks, weapon handling, reloading, input responsiveness and ordinary creature combat reactions do **not** run 4.8× faster.
+  - World-paced systems (hunger, thirst, fatigue, item rot, weather, day/night, long-term injuries, diseases, crafting, construction) may.
+- **Classification needed:** per-turn systems are not assumed to be world-paced. `04` §6.3 lists the systems that need a separate decision, in particular:
+  - monster and NPC AI
+  - combat effects
+  - bleeding
+  - stun
+  - vehicle movement
+  - timed events
+- **Shared fast-forward:** unchanged (Q2 unanimous consent with the solo exception, Q3 disconnect rules). It stays a separate multiplier.
+- **Risk R15 restated:**
+  - The budget is no longer "one game turn per 1/S seconds".
+  - Per real second, the host must run one action turn plus 4.8 world seconds of world-paced work, with 1, 2 and 4 players.
+  - The P1-2 data at 5 h/day (no slips, worst turn about 203 ms of 1,000 ms) was measured with a provisional world-paced set. It must be re-measured after the classification.
+- **Preserved:** every earlier decision (§A–§I, Q1–Q7): 4 players maximum, all content and mods kept, host-authoritative, independent player locations long term, code-reuse rules, EOS in P1-7.
