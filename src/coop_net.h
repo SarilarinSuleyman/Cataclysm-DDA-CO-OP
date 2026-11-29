@@ -125,7 +125,9 @@ class tcp_client_transport : public transport
 // Protocol
 // ---------------------------------------------------------------------------
 
-constexpr uint16_t protocol_version = 1;
+// Version 2 (P1-5): more input actions, result reasons, monsters, private
+// self state and an optional local view in the state message.
+constexpr uint16_t protocol_version = 2;
 // Upper bound for one frame; larger frames are malformed.
 constexpr size_t max_frame_size = 64 * 1024;
 
@@ -143,16 +145,60 @@ enum class msg_type : uint8_t {
     ui_request = 24,
 };
 
+// Every action that targets a tile names it as a direction (dx, dy in -1..1)
+// from the acting character, like vanilla's direction prompts.
 enum class input_action : uint8_t {
     wait = 0,
-    move = 1,       // dx, dy in -1..1, not both 0
+    move = 1,       // dx, dy not both 0; moving into a closed door opens it
+    attack = 2,     // melee the monster in direction dx, dy (not both 0)
+    pickup = 3,     // pick up an item at dx, dy (0, 0 = own tile); `item` =
+    // item type id, empty = the first item there
+    open_door = 4,  // dx, dy not both 0
+    close_door = 5, // dx, dy not both 0
 };
+constexpr uint8_t max_input_action = 5;
 
 enum class input_status : uint8_t {
     applied = 0,
-    blocked = 1,    // valid but the world refused (wall, creature, no moves)
-    invalid = 2,    // failed validation; never executed
+    blocked = 1,      // valid but the world refused (wall, creature, no item)
+    invalid = 2,      // failed validation; never executed
+    superseded = 3,   // dropped unexecuted: a newer input replaced it (buffer full)
+    stale = 4,        // dropped unexecuted: waited too long for the character
+    rate_limited = 5, // dropped unexecuted: the client sent too fast
 };
+constexpr uint8_t max_input_status = 5;
+
+// Why an input got its status (or what happened, for applied ones).
+enum class result_reason : uint8_t {
+    none = 0,
+    bad_args = 1,       // values out of range for the action
+    replayed = 2,       // sequence number not increasing
+    dead = 3,           // the character is dead
+    asleep = 4,
+    out_of_bounds = 5,
+    impassable = 6,
+    occupied = 7,       // a creature is in the way
+    no_target = 8,      // attack: nothing there
+    not_hostile = 9,    // attack: target is not a hostile monster
+    player_target = 10, // attack: target is a player character (no PvP)
+    not_visible = 11,
+    no_item = 12,       // pickup: no such item (another player may have taken it)
+    cannot_carry = 13,  // pickup: too heavy or no space
+    not_a_door = 14,
+    door_blocked = 15,  // close: something is in the doorway
+    buffer_full = 16,   // superseded
+    expired = 17,       // stale
+    too_fast = 18,      // rate limited
+    opened_door = 19,   // move: the step opened a door instead
+    target_killed = 20, // attack: the target died
+    missed = 21,        // attack: no damage dealt
+    hit = 22,           // attack: damage dealt (detail = damage)
+    picked_up = 23,     // pickup: text = item name
+};
+constexpr uint8_t max_result_reason = 23;
+
+// hello flags
+constexpr uint8_t hello_want_view = 1;     // send a local glyph view in state
 
 struct hello_msg {
     uint16_t version = protocol_version;
@@ -160,6 +206,7 @@ struct hello_msg {
     std::string content_hash;   // active mods
     std::string name;
     std::string token;          // reconnect token; empty for a new player
+    uint8_t flags = 0;          // hello_* bits
 };
 
 struct welcome_msg {
@@ -178,15 +225,19 @@ struct input_msg {
     input_action action = input_action::wait;
     int8_t dx = 0;
     int8_t dy = 0;
+    std::string item;           // pickup: item type id (empty = first item)
 };
 
 struct input_result_msg {
     uint32_t seq = 0;
     input_status status = input_status::applied;
+    result_reason reason = result_reason::none;
     int32_t x = 0;              // authoritative absolute position after it
     int32_t y = 0;
     int32_t z = 0;
     int64_t turn = 0;
+    int32_t detail = 0;         // attack: damage dealt; pickup: item count
+    std::string text;           // short human-readable outcome
 };
 
 struct player_state {
@@ -198,14 +249,46 @@ struct player_state {
     int32_t y = 0;
     int32_t z = 0;
     int32_t hp = 0;             // sum of current HP over main body parts
-    int32_t moves = 0;
+    int32_t moves = 0;          // recipient's own entry only; 0 for others
+    int32_t hp_max = 0;
+};
+
+// A monster the recipient's character can see.
+struct monster_state {
+    uint32_t id = 0;            // session-local, stable while the monster lives
+    std::string type;           // mtype id
+    int32_t x = 0;
+    int32_t y = 0;
+    int32_t z = 0;
+    int32_t hp = 0;
+    int32_t hp_max = 0;
+    bool dead = false;
+    uint8_t target_slot = 0;    // player slot the monster is attacking, 0 = none
+};
+
+// Private state: only ever sent to the player it belongs to.
+struct self_state {
+    uint8_t slot = 0;
+    std::string wielded;        // item name, empty = nothing
+    std::vector<std::string> items;     // carried item type ids (up to 64)
 };
 
 struct state_msg {
     int64_t turn = 0;
     uint32_t tick = 0;          // host tick counter
     std::vector<player_state> players;
+    std::vector<monster_state> monsters;
+    std::optional<self_state> self;
+    // Optional local view centred on the recipient (hello_want_view):
+    // view_w * view_h glyphs, row-major, ASCII.
+    uint8_t view_w = 0;
+    uint8_t view_h = 0;
+    std::string view;
 };
+// Bytes of an encoded state frame before the per-tick header ends (type,
+// turn, tick): frames equal from here on carry the same content.
+constexpr size_t state_header_size = 1 + 8 + 4;
+constexpr uint8_t max_view_size = 41;
 
 struct ui_request_msg {
     uint32_t request_id = 0;

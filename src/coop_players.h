@@ -119,6 +119,11 @@ void tick( int tick_in_turn, int ticks_per_turn );
 // remote player is registered (a host session pumps its network here:
 // receive before the players act, send results and state after).
 void set_tick_hooks( std::function<void()> before, std::function<void()> after );
+// P1-5: called once per game turn after monsters and the world have acted
+// (from coop_clock::on_avatar_process_turn), so a session can send the
+// turn's results without waiting for the next tick.
+void set_turn_end_hook( std::function<void()> hook );
+void notify_turn_end();
 
 struct stats {
     long long actions = 0;

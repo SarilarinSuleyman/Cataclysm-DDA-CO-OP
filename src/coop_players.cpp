@@ -247,6 +247,24 @@ void set_tick_hooks( std::function<void()> before, std::function<void()> after )
     after_hook() = std::move( after );
 }
 
+static std::function<void()> &turn_end_hook()
+{
+    static std::function<void()> h;
+    return h;
+}
+
+void set_turn_end_hook( std::function<void()> hook )
+{
+    turn_end_hook() = std::move( hook );
+}
+
+void notify_turn_end()
+{
+    if( turn_end_hook() ) {
+        turn_end_hook()();
+    }
+}
+
 static void tick_players( int tick_in_turn, int ticks_per_turn );
 
 void tick( int tick_in_turn, int ticks_per_turn )

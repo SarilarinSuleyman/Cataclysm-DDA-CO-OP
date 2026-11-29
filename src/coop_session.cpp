@@ -1,11 +1,13 @@
 #include "coop_session.h"
 
 #include <algorithm>
+#include <set>
 #include <utility>
 
 #include "avatar.h"
 #include "calendar.h"
 #include "character.h"
+#include "coop_clock.h"
 #include "coop_events.h"
 #include "coop_players.h"
 #include "coop_ui.h"
@@ -15,12 +17,20 @@
 #include "faction.h"
 #include "game.h"
 #include "get_version.h"
+#include "item.h"
+#include "item_location.h"
+#include "line.h"
 #include "map.h"
+#include "mapdata.h"
+#include "memory_fast.h"
+#include "monster.h"
+#include "mtype.h"
 #include "npc.h"
 #include "overmapbuffer.h"
 #include "point.h"
 #include "rng.h"
 #include "type_id.h"
+#include "visitable.h"
 #include "worldfactory.h"
 
 static const faction_id faction_your_followers( "your_followers" );
@@ -104,6 +114,11 @@ namespace
 class net_intent_source;
 class net_ui_sink;
 
+struct pending_input {
+    input_msg m;
+    uint64_t arrived = 0;       // host tick counter when it arrived
+};
+
 struct slot_entry {
     int slot = 0;
     character_id id;
@@ -111,11 +126,40 @@ struct slot_entry {
     bool connected = false;
     peer_id peer = 0;
     uint32_t last_seq = 0;
-    std::deque<input_msg> queue;
+    std::deque<pending_input> queue;
     std::vector<input_result_msg> results;
     std::unique_ptr<net_intent_source> source;
     std::vector<uint32_t> ui_sent;
+    double tokens = 0.0;        // rate limit bucket
+    bool want_view = false;
+    bytes last_state;           // last state frame sent
+    uint64_t ticks_since_sent = 0;
+    bool dirty = true;          // must get a fresh state
 };
+
+struct monster_ref {
+    uint32_t id = 0;
+    weak_ptr_fast<monster> ref;
+};
+
+char ascii_of( int sym )
+{
+    return sym >= 32 && sym < 127 ? static_cast<char>( sym ) : '#';
+}
+
+char ascii_of( const std::string &s )
+{
+    if( !s.empty() && static_cast<unsigned char>( s[0] ) >= 32 &&
+        static_cast<unsigned char>( s[0] ) < 127 ) {
+        return s[0];
+    }
+    return '?';
+}
+
+int64_t game_turn()
+{
+    return to_turns<int64_t>( calendar::turn - calendar::turn_zero );
+}
 
 } // namespace
 
@@ -129,10 +173,17 @@ class host_session::impl
         bool started = false;
         std::map<int, slot_entry> slots;            // remote slots 2..4
         std::map<peer_id, int> peer_slot;           // 0 = connected, no hello yet
+        std::map<peer_id, int> frames_this_tick;
+        std::set<peer_id> kicked;                   // closed during this pump
         std::unique_ptr<net_ui_sink> sink;
         uint32_t next_ui_request = 1;
         bool processed_this_tick = false;
-        uint64_t ticks_since_state = 0;
+        time_point last_turn = calendar::turn_zero;
+        std::vector<int64_t> last_digest;
+        mutable std::map<int, tripoint_abs_ms> last_pos;  // last known player positions
+        mutable std::map<const monster *, monster_ref> mon_ids;
+        mutable uint32_t next_mon_id = 1;
+        mutable uint64_t st_build_us = 0;
 
         void handle( peer_id peer, const bytes &frame );
         void handle_hello( peer_id peer, const hello_msg &h );
@@ -142,8 +193,24 @@ class host_session::impl
         void malformed( peer_id peer );
         slot_entry *slot_of_peer( peer_id peer );
         std::string new_token( int slot ) const;
+        input_result_msg make_result( const slot_entry &e, uint32_t seq, input_status status,
+                                      result_reason reason ) const;
+        void answer( slot_entry &e, uint32_t seq, input_status status, result_reason reason );
+        void expire_stale( slot_entry &e );
+        void flush_dead( slot_entry &e );
         void execute( slot_entry &e, npc &who, const input_msg &m );
+        void do_move( npc &who, const tripoint_bub_ms &dest, input_result_msg &r );
+        void do_attack( npc &who, const tripoint_bub_ms &dest, input_result_msg &r );
+        void do_pickup( npc &who, const tripoint_bub_ms &where, const std::string &item,
+                        input_result_msg &r );
+        void do_door( npc &who, const tripoint_bub_ms &where, bool open, input_result_msg &r );
         void send_ui( int slot, const coop_ui::ui_request &req );
+        void send_updates( bool world_acted );
+
+        uint32_t id_of( const shared_ptr_fast<monster> &m ) const;
+        std::vector<player_state> player_states( int recipient ) const;
+        state_msg build_state( int slot, const std::vector<shared_ptr_fast<monster>> *mons ) const;
+        std::vector<int64_t> players_digest() const;
 };
 
 namespace
@@ -155,10 +222,14 @@ class net_intent_source : public coop_players::intent_source
         net_intent_source( host_session::impl &s, int sl ) : session( s ), slot( sl ) {}
         coop_players::intent_result act( npc &who ) override {
             auto it = session.slots.find( slot );
-            if( it == session.slots.end() || it->second.queue.empty() ) {
+            if( it == session.slots.end() ) {
                 return coop_players::intent_result::idle;
             }
-            const input_msg m = it->second.queue.front();
+            session.expire_stale( it->second );
+            if( it->second.queue.empty() ) {
+                return coop_players::intent_result::idle;
+            }
+            const input_msg m = it->second.queue.front().m;
             it->second.queue.pop_front();
             session.execute( it->second, who, m );
             return coop_players::intent_result::acted;
@@ -170,7 +241,7 @@ class net_intent_source : public coop_players::intent_source
 
 // P1-3 UI requests for a remote slot become ui_request messages for that
 // slot's connection. Answers are the content default (asynchronous answers
-// from the client are recorded, not applied, in P1-4).
+// from the client are recorded, not applied).
 class net_ui_sink : public coop_ui::ui_sink
 {
     public:
@@ -197,6 +268,24 @@ class net_ui_sink : public coop_ui::ui_sink
     private:
         host_session::impl &session;
 };
+
+bool args_valid( const input_msg &m )
+{
+    const bool in_range = m.dx >= -1 && m.dx <= 1 && m.dy >= -1 && m.dy <= 1;
+    const bool zero = m.dx == 0 && m.dy == 0;
+    switch( m.action ) {
+        case input_action::wait:
+            return zero && m.item.empty();
+        case input_action::move:
+        case input_action::attack:
+        case input_action::open_door:
+        case input_action::close_door:
+            return in_range && !zero && m.item.empty();
+        case input_action::pickup:
+            return in_range;
+    }
+    return false;
+}
 
 } // namespace
 
@@ -235,7 +324,9 @@ void host_session::impl::drop_peer( peer_id peer )
         e->peer = 0;
         e->queue.clear();
         e->results.clear();
+        e->last_state.clear();
         st.disconnects++;
+        processed_this_tick = true;     // others see "disconnected"
     }
     peer_slot.erase( peer );
 }
@@ -245,6 +336,7 @@ void host_session::impl::malformed( peer_id peer )
     st.malformed++;
     t.disconnect( peer );
     drop_peer( peer );
+    kicked.insert( peer );
 }
 
 void host_session::impl::handle( peer_id peer, const bytes &frame )
@@ -288,6 +380,7 @@ void host_session::impl::handle( peer_id peer, const bytes &frame )
         case msg_type::bye:
             t.disconnect( peer );
             drop_peer( peer );
+            kicked.insert( peer );
             return;
         default:
             // Host-to-client message types are never valid from a client.
@@ -368,18 +461,88 @@ void host_session::impl::handle_hello( peer_id peer, const hello_msg &h )
     target->connected = true;
     target->peer = peer;
     target->last_seq = 0;
+    target->tokens = cfg.input_burst;
+    target->want_view = ( h.flags & hello_want_view ) != 0;
+    target->last_state.clear();
+    target->dirty = true;
     peer_slot[peer] = target->slot;
     welcome_msg w;
     w.slot = static_cast<uint8_t>( target->slot );
     w.character_id = target->id.get_value();
     w.token = target->token;
-    w.turn = to_turns<int64_t>( calendar::turn - calendar::turn_zero );
+    w.turn = game_turn();
     t.send( peer, encode( w ) );
     st.handshakes++;
     if( reconnect ) {
         st.reconnects++;
     }
-    processed_this_tick = true; // send a snapshot right away
+    processed_this_tick = true; // everyone gets a snapshot right away
+}
+
+input_result_msg host_session::impl::make_result( const slot_entry &e, uint32_t seq,
+        input_status status, result_reason reason ) const
+{
+    input_result_msg r;
+    r.seq = seq;
+    r.status = status;
+    r.reason = reason;
+    tripoint_abs_ms pos;
+    if( const Character *who = coop_players::find_player( e.slot ) ) {
+        pos = who->pos_abs();
+    } else if( last_pos.count( e.slot ) ) {
+        pos = last_pos.at( e.slot );
+    }
+    r.x = pos.x();
+    r.y = pos.y();
+    r.z = pos.z();
+    r.turn = game_turn();
+    return r;
+}
+
+void host_session::impl::answer( slot_entry &e, uint32_t seq, input_status status,
+                                 result_reason reason )
+{
+    e.results.push_back( make_result( e, seq, status, reason ) );
+    switch( status ) {
+        case input_status::invalid:
+            st.inputs_invalid++;
+            break;
+        case input_status::superseded:
+            st.inputs_superseded++;
+            break;
+        case input_status::stale:
+            st.inputs_stale++;
+            break;
+        case input_status::rate_limited:
+            st.inputs_rate_limited++;
+            break;
+        case input_status::applied:
+            st.inputs_applied++;
+            break;
+        case input_status::blocked:
+            st.inputs_blocked++;
+            break;
+    }
+}
+
+void host_session::impl::expire_stale( slot_entry &e )
+{
+    while( !e.queue.empty() &&
+           st.ticks - e.queue.front().arrived > static_cast<uint64_t>( std::max( 0, cfg.stale_after_ticks ) ) ) {
+        answer( e, e.queue.front().m.seq, input_status::stale, result_reason::expired );
+        e.queue.pop_front();
+    }
+}
+
+void host_session::impl::flush_dead( slot_entry &e )
+{
+    if( coop_players::get_life_state( e.slot ) != coop_players::life_state::dead ) {
+        return;
+    }
+    while( !e.queue.empty() ) {
+        answer( e, e.queue.front().m.seq, input_status::invalid, result_reason::dead );
+        e.queue.pop_front();
+    }
 }
 
 void host_session::impl::handle_input( peer_id peer, const input_msg &m )
@@ -390,66 +553,245 @@ void host_session::impl::handle_input( peer_id peer, const input_msg &m )
         return;
     }
     st.inputs_received++;
-    bool valid = m.seq > e->last_seq && e->queue.size() < cfg.max_queued_inputs;
-    if( m.action == input_action::move ) {
-        valid = valid && m.dx >= -1 && m.dx <= 1 && m.dy >= -1 && m.dy <= 1 && ( m.dx != 0 || m.dy != 0 );
-    } else if( m.action == input_action::wait ) {
-        valid = valid && m.dx == 0 && m.dy == 0;
-    }
-    if( m.seq > e->last_seq ) {
-        e->last_seq = m.seq;
-    }
-    if( !valid ) {
-        input_result_msg r;
-        r.seq = m.seq;
-        r.status = input_status::invalid;
-        if( const Character *who = coop_players::find_player( e->slot ) ) {
-            const tripoint_abs_ms pos = who->pos_abs();
-            r.x = pos.x();
-            r.y = pos.y();
-            r.z = pos.z();
-        }
-        r.turn = to_turns<int64_t>( calendar::turn - calendar::turn_zero );
-        e->results.push_back( r );
-        st.inputs_invalid++;
+    // Order of checks: replay, rate, arguments, character state, buffer.
+    if( m.seq <= e->last_seq ) {
+        answer( *e, m.seq, input_status::invalid, result_reason::replayed );
         return;
     }
-    e->queue.push_back( m );
+    e->last_seq = m.seq;
+    if( e->tokens < 1.0 ) {
+        answer( *e, m.seq, input_status::rate_limited, result_reason::too_fast );
+        return;
+    }
+    e->tokens -= 1.0;
+    if( !args_valid( m ) ) {
+        answer( *e, m.seq, input_status::invalid, result_reason::bad_args );
+        return;
+    }
+    if( coop_players::get_life_state( e->slot ) == coop_players::life_state::dead ) {
+        answer( *e, m.seq, input_status::invalid, result_reason::dead );
+        return;
+    }
+    if( e->queue.size() >= std::max<size_t>( 1, cfg.max_queued_inputs ) ) {
+        // Newest intent wins: the oldest waiting input is dropped.
+        answer( *e, e->queue.front().m.seq, input_status::superseded, result_reason::buffer_full );
+        e->queue.pop_front();
+    }
+    pending_input pi;
+    pi.m = m;
+    pi.arrived = st.ticks;
+    e->queue.push_back( pi );
 }
 
 void host_session::impl::execute( slot_entry &e, npc &who, const input_msg &m )
 {
+    const steady::time_point start = steady::now();
     map &here = get_map();
-    input_result_msg r;
-    r.seq = m.seq;
-    r.status = input_status::applied;
-    if( m.action == input_action::wait ) {
-        who.mod_moves( -100 );
-    } else {
-        const tripoint_bub_ms from = who.pos_bub( here );
-        const tripoint_bub_ms dest = from + tripoint_rel_ms( static_cast<int>( m.dx ), static_cast<int>( m.dy ), 0 );
-        const bool free_tile = here.inbounds( dest ) && here.passable( dest ) &&
-                               get_creature_tracker().creature_at( dest ) == nullptr;
-        if( free_tile ) {
-            who.move_to( dest, true );
-        }
-        if( who.pos_bub( here ) == from ) {
-            r.status = input_status::blocked;
-            // A refused step costs nothing; it must not loop on the same tick.
-        }
+    input_result_msg r = make_result( e, m.seq, input_status::applied, result_reason::none );
+    const tripoint_bub_ms from = who.pos_bub( here );
+    const tripoint_bub_ms dest = from + tripoint_rel_ms( static_cast<int>( m.dx ),
+                                 static_cast<int>( m.dy ), 0 );
+    switch( m.action ) {
+        case input_action::wait:
+            who.mod_moves( -100 );
+            break;
+        case input_action::move:
+            do_move( who, dest, r );
+            break;
+        case input_action::attack:
+            do_attack( who, dest, r );
+            break;
+        case input_action::pickup:
+            do_pickup( who, dest, m.item, r );
+            break;
+        case input_action::open_door:
+            do_door( who, dest, true, r );
+            break;
+        case input_action::close_door:
+            do_door( who, dest, false, r );
+            break;
     }
     const tripoint_abs_ms pos = who.pos_abs();
     r.x = pos.x();
     r.y = pos.y();
     r.z = pos.z();
-    r.turn = to_turns<int64_t>( calendar::turn - calendar::turn_zero );
     e.results.push_back( r );
-    if( r.status == input_status::applied ) {
-        st.inputs_applied++;
-    } else {
-        st.inputs_blocked++;
+    switch( r.status ) {
+        case input_status::applied:
+            st.inputs_applied++;
+            break;
+        case input_status::blocked:
+            st.inputs_blocked++;
+            break;
+        default:
+            st.inputs_invalid++;
+            break;
     }
     processed_this_tick = true;
+    st.execute_us += elapsed_us( start );
+}
+
+void host_session::impl::do_move( npc &who, const tripoint_bub_ms &dest, input_result_msg &r )
+{
+    map &here = get_map();
+    if( !here.inbounds( dest ) ) {
+        r.status = input_status::blocked;
+        r.reason = result_reason::out_of_bounds;
+        return;
+    }
+    if( Creature *c = get_creature_tracker().creature_at( dest ) ) {
+        // Like vanilla: walking into a hostile monster attacks it.
+        monster *mon = c->as_monster();
+        if( mon != nullptr && mon->friendly == 0 ) {
+            do_attack( who, dest, r );
+            return;
+        }
+        r.status = input_status::blocked;
+        r.reason = result_reason::occupied;
+        return;
+    }
+    const tripoint_bub_ms from = who.pos_bub( here );
+    const bool inside = !here.is_outside( from );
+    if( here.open_door( who, dest, inside, true ) ) {
+        // Like vanilla: walking into a closed door opens it.
+        here.open_door( who, dest, inside );
+        who.mod_moves( -100 );
+        r.reason = result_reason::opened_door;
+        st.doors++;
+        return;
+    }
+    if( here.passable( dest ) ) {
+        who.move_to( dest, true );
+    }
+    if( who.pos_bub( here ) == from ) {
+        // A refused step costs nothing.
+        r.status = input_status::blocked;
+        r.reason = result_reason::impassable;
+    }
+}
+
+void host_session::impl::do_attack( npc &who, const tripoint_bub_ms &dest, input_result_msg &r )
+{
+    map &here = get_map();
+    if( !here.inbounds( dest ) ) {
+        r.status = input_status::blocked;
+        r.reason = result_reason::out_of_bounds;
+        return;
+    }
+    Creature *c = get_creature_tracker().creature_at( dest );
+    if( c == nullptr || c == &who ) {
+        r.status = input_status::blocked;
+        r.reason = result_reason::no_target;
+        return;
+    }
+    if( const Character *ch = c->as_character() ) {
+        if( coop_players::is_player_character( *ch ) ) {
+            r.status = input_status::invalid;   // no player-versus-player
+            r.reason = result_reason::player_target;
+            return;
+        }
+    }
+    monster *mon = c->as_monster();
+    if( mon == nullptr || mon->friendly != 0 ) {
+        r.status = input_status::invalid;
+        r.reason = result_reason::not_hostile;
+        return;
+    }
+    if( !who.sees( here, *mon ) ) {
+        r.status = input_status::blocked;
+        r.reason = result_reason::not_visible;
+        return;
+    }
+    const int hp_before = mon->get_hp();
+    who.melee_attack( *mon, true );
+    const int dealt = std::max( 0, hp_before - std::max( 0, mon->get_hp() ) );
+    r.detail = dealt;
+    r.text = mon->get_name();
+    r.reason = mon->is_dead() ? result_reason::target_killed :
+               dealt > 0 ? result_reason::hit : result_reason::missed;
+    st.attacks++;
+}
+
+void host_session::impl::do_pickup( npc &who, const tripoint_bub_ms &where,
+                                    const std::string &item_id, input_result_msg &r )
+{
+    map &here = get_map();
+    if( !here.inbounds( where ) ) {
+        r.status = input_status::blocked;
+        r.reason = result_reason::out_of_bounds;
+        return;
+    }
+    item *found = nullptr;
+    for( item &it : here.i_at( where ) ) {
+        if( item_id.empty() || it.typeId().str() == item_id ) {
+            found = &it;
+            break;
+        }
+    }
+    if( found == nullptr ) {
+        r.status = input_status::blocked;
+        r.reason = result_reason::no_item;
+        return;
+    }
+    if( !who.can_pickWeight( *found, false ) || !who.can_add( *found ) ) {
+        r.status = input_status::blocked;
+        r.reason = result_reason::cannot_carry;
+        return;
+    }
+    const item copy = *found;
+    const int cost = who.item_handling_cost( copy );
+    item_location loc = who.i_add( copy, true, nullptr, nullptr, false, true );
+    if( !loc ) {
+        r.status = input_status::blocked;
+        r.reason = result_reason::cannot_carry;
+        return;
+    }
+    here.i_rem( where, found );
+    who.mod_moves( -cost );
+    r.reason = result_reason::picked_up;
+    r.text = copy.tname();
+    r.detail = 1;
+    st.pickups++;
+}
+
+void host_session::impl::do_door( npc &who, const tripoint_bub_ms &where, bool open,
+                                  input_result_msg &r )
+{
+    map &here = get_map();
+    if( !here.inbounds( where ) ) {
+        r.status = input_status::blocked;
+        r.reason = result_reason::out_of_bounds;
+        return;
+    }
+    const bool inside = !here.is_outside( who.pos_bub( here ) );
+    if( open ) {
+        if( !here.open_door( who, where, inside, true ) ) {
+            r.status = input_status::blocked;
+            r.reason = result_reason::not_a_door;
+            return;
+        }
+        here.open_door( who, where, inside );
+    } else {
+        if( !here.close_door( where, inside, true ) ) {
+            r.status = input_status::blocked;
+            r.reason = result_reason::not_a_door;
+            return;
+        }
+        // Like vanilla's close action: nothing may be in the doorway.
+        if( get_creature_tracker().creature_at( where ) != nullptr ) {
+            r.status = input_status::blocked;
+            r.reason = result_reason::occupied;
+            return;
+        }
+        if( !here.i_at( where ).empty() ) {
+            r.status = input_status::blocked;
+            r.reason = result_reason::door_blocked;
+            return;
+        }
+        here.close_door( where, inside, false );
+    }
+    who.mod_moves( -100 );
+    st.doors++;
 }
 
 void host_session::impl::send_ui( int slot, const coop_ui::ui_request &req )
@@ -474,6 +816,187 @@ void host_session::impl::send_ui( int slot, const coop_ui::ui_request &req )
     st.ui_requests_sent++;
 }
 
+uint32_t host_session::impl::id_of( const shared_ptr_fast<monster> &m ) const
+{
+    auto it = mon_ids.find( m.get() );
+    if( it != mon_ids.end() ) {
+        shared_ptr_fast<monster> alive = it->second.ref.lock();
+        if( alive && alive.get() == m.get() ) {
+            return it->second.id;
+        }
+    }
+    monster_ref ref;
+    ref.id = next_mon_id++;
+    ref.ref = m;
+    mon_ids[m.get()] = ref;
+    return ref.id;
+}
+
+std::vector<player_state> host_session::impl::player_states( int recipient ) const
+{
+    std::vector<player_state> out;
+    for( const coop_players::player_info &pi : coop_players::active_players() ) {
+        player_state ps;
+        ps.slot = static_cast<uint8_t>( pi.slot );
+        ps.character_id = pi.id.get_value();
+        ps.alive = pi.state == coop_players::life_state::alive;
+        ps.connected = pi.is_host;
+        auto it = slots.find( pi.slot );
+        if( it != slots.end() ) {
+            ps.connected = it->second.connected;
+        }
+        tripoint_abs_ms pos;
+        const Character *c = coop_players::find_player( pi.slot );
+        if( c != nullptr && !c->is_dead_state() ) {
+            pos = c->pos_abs();
+            last_pos[pi.slot] = pos;
+            ps.hp = c->get_hp();
+            ps.hp_max = c->get_hp_max();
+            if( pi.slot == recipient ) {
+                ps.moves = c->get_moves();
+            }
+        } else {
+            // Dead (or unloaded): last known position, no HP.
+            ps.alive = ps.alive && c != nullptr;
+            if( last_pos.count( pi.slot ) ) {
+                pos = last_pos.at( pi.slot );
+            }
+            if( c != nullptr ) {
+                ps.hp_max = c->get_hp_max();
+            }
+        }
+        ps.x = pos.x();
+        ps.y = pos.y();
+        ps.z = pos.z();
+        out.push_back( ps );
+    }
+    return out;
+}
+
+state_msg host_session::impl::build_state( int slot,
+        const std::vector<shared_ptr_fast<monster>> *mons ) const
+{
+    const steady::time_point start = steady::now();
+    state_msg m;
+    m.turn = game_turn();
+    m.tick = static_cast<uint32_t>( st.ticks );
+    m.players = player_states( slot );
+    const Character *me = coop_players::find_player( slot );
+    auto entry = slots.find( slot );
+    if( me != nullptr && !me->is_dead_state() ) {
+        map &here = get_map();
+        const tripoint_bub_ms my_pos = me->pos_bub( here );
+        // Monsters this player's character can see, nearest first.
+        std::vector<std::pair<int, const shared_ptr_fast<monster> *>> seen;
+        const std::vector<shared_ptr_fast<monster>> &list = mons != nullptr ? *mons :
+                get_creature_tracker().get_monsters_list();
+        for( const shared_ptr_fast<monster> &mp : list ) {
+            if( !mp ) {
+                continue;
+            }
+            const int d = rl_dist( my_pos, mp->pos_bub( here ) );
+            if( d > cfg.monster_radius || !me->sees( here, *mp ) ) {
+                continue;
+            }
+            seen.emplace_back( d, &mp );
+        }
+        std::stable_sort( seen.begin(), seen.end(), []( const auto & a, const auto & b ) {
+            return a.first < b.first;
+        } );
+        for( const auto &dm : seen ) {
+            if( m.monsters.size() >= std::min( cfg.max_monsters, static_cast<size_t>( 64 ) ) ) {
+                break;
+            }
+            monster &mon = **dm.second;
+            monster_state ms;
+            ms.id = id_of( *dm.second );
+            ms.type = mon.type->id.str();
+            const tripoint_abs_ms p = mon.pos_abs();
+            ms.x = p.x();
+            ms.y = p.y();
+            ms.z = p.z();
+            ms.hp = std::max( 0, mon.get_hp() );
+            ms.hp_max = mon.get_hp_max();
+            ms.dead = mon.is_dead();
+            if( !ms.dead ) {
+                if( const Creature *target = mon.attack_target() ) {
+                    if( const Character *tc = target->as_character() ) {
+                        ms.target_slot = static_cast<uint8_t>( coop_players::slot_of( tc->getID() ) );
+                    }
+                }
+            }
+            m.monsters.push_back( ms );
+        }
+        // Private state: only in this player's own snapshot.
+        self_state self;
+        self.slot = static_cast<uint8_t>( slot );
+        Character &mine = *coop_players::find_player( slot );
+        if( const item_location wielded = mine.get_wielded_item() ) {
+            self.wielded = wielded->tname();
+        }
+        // Everything carried, worn or wielded, including container contents.
+        mine.visit_items( [&self]( const item_location & it ) {
+            if( self.items.size() >= 64 ) {
+                return VisitResponse::ABORT;
+            }
+            self.items.push_back( it->typeId().str() );
+            return VisitResponse::NEXT;
+        } );
+        m.self = self;
+        if( entry != slots.end() && entry->second.want_view ) {
+            const int r = std::clamp( cfg.view_radius, 0, ( max_view_size - 1 ) / 2 );
+            m.view_w = static_cast<uint8_t>( 2 * r + 1 );
+            m.view_h = m.view_w;
+            m.view.reserve( static_cast<size_t>( m.view_w ) * m.view_h );
+            creature_tracker &creatures = get_creature_tracker();
+            for( int dy = -r; dy <= r; ++dy ) {
+                for( int dx = -r; dx <= r; ++dx ) {
+                    const tripoint_bub_ms q = my_pos + tripoint_rel_ms( dx, dy, 0 );
+                    char g = ' ';
+                    if( here.inbounds( q ) && ( ( dx == 0 && dy == 0 ) || me->sees( here, q ) ) ) {
+                        if( const Creature *c = creatures.creature_at( q ) ) {
+                            if( c == me ) {
+                                g = '@';
+                            } else if( const Character *ch = c->as_character() ) {
+                                const int s = coop_players::slot_of( ch->getID() );
+                                g = s > 0 ? static_cast<char>( '0' + s ) : 'N';
+                            } else if( const monster *mon = c->as_monster() ) {
+                                g = ascii_of( mon->symbol() );
+                            }
+                        } else if( !here.i_at( q ).empty() ) {
+                            g = ascii_of( here.i_at( q ).begin()->symbol() );
+                        } else if( here.has_furn( q ) ) {
+                            g = ascii_of( here.furn( q ).obj().symbol() );
+                        } else {
+                            g = ascii_of( here.ter( q ).obj().symbol() );
+                        }
+                    }
+                    m.view.push_back( g );
+                }
+            }
+        }
+    }
+    st_build_us += elapsed_us( start );
+    return m;
+}
+
+std::vector<int64_t> host_session::impl::players_digest() const
+{
+    std::vector<int64_t> d;
+    for( const coop_players::player_info &pi : coop_players::active_players() ) {
+        d.push_back( pi.slot );
+        d.push_back( pi.state == coop_players::life_state::alive ? 1 : 0 );
+        if( const Character *c = coop_players::find_player( pi.slot ) ) {
+            const tripoint_abs_ms p = c->pos_abs();
+            d.push_back( p.x() );
+            d.push_back( p.y() );
+            d.push_back( p.z() );
+            d.push_back( c->get_hp() );
+        }
+    }
+    return d;
+}
+
 host_session::host_session( transport &t, host_config cfg )
     : p( std::make_unique<impl>( t, std::move( cfg ) ) )
 {
@@ -491,10 +1014,14 @@ void host_session::start()
         return;
     }
     p->started = true;
+    p->last_turn = calendar::turn;
     coop_players::set_tick_hooks( [this]() {
         pump_in();
     }, [this]() {
         pump_out();
+    } );
+    coop_players::set_turn_end_hook( [this]() {
+        flush_turn();
     } );
     coop_ui::set_sink( p->sink.get() );
 }
@@ -506,6 +1033,7 @@ void host_session::stop()
     }
     p->started = false;
     coop_players::set_tick_hooks( nullptr, nullptr );
+    coop_players::set_turn_end_hook( nullptr );
     coop_ui::set_sink( nullptr );
     for( auto &[s, e] : p->slots ) {
         coop_players::remove_player( e.id );
@@ -520,7 +1048,15 @@ void host_session::stop()
 void host_session::pump_in()
 {
     const steady::time_point start = steady::now();
+    p->frames_this_tick.clear();
+    p->kicked.clear();
+    for( auto &[s, e] : p->slots ) {
+        e.tokens = std::min( p->cfg.input_burst, e.tokens + p->cfg.inputs_per_tick );
+    }
     for( transport_event &ev : p->t.poll() ) {
+        if( p->kicked.count( ev.peer ) ) {
+            continue;   // closed earlier in this pump: ignore the rest
+        }
         switch( ev.kind ) {
             case transport_event_kind::connected:
                 p->peer_slot[ev.peer] = 0;
@@ -529,9 +1065,21 @@ void host_session::pump_in()
                 p->drop_peer( ev.peer );
                 break;
             case transport_event_kind::message:
+                if( ++p->frames_this_tick[ev.peer] > p->cfg.max_frames_per_tick ) {
+                    // Flood: close the connection, ignore what is left.
+                    p->st.floods++;
+                    p->t.disconnect( ev.peer );
+                    p->drop_peer( ev.peer );
+                    p->kicked.insert( ev.peer );
+                    break;
+                }
                 p->handle( ev.peer, ev.data );
                 break;
         }
+    }
+    for( auto &[s, e] : p->slots ) {
+        p->flush_dead( e );
+        p->expire_stale( e );
     }
     p->st.pump_in_us += elapsed_us( start );
 }
@@ -540,30 +1088,70 @@ void host_session::pump_out()
 {
     const steady::time_point start = steady::now();
     p->st.ticks++;
-    p->ticks_since_state++;
     for( auto &[s, e] : p->slots ) {
+        if( e.connected ) {
+            e.ticks_since_sent++;
+        }
+    }
+    p->send_updates( coop_clock::enabled() && coop_clock::current_config().per_tick_creatures );
+    p->st.pump_out_us += elapsed_us( start );
+}
+
+void host_session::flush_turn()
+{
+    const steady::time_point start = steady::now();
+    p->send_updates( true );
+    p->st.pump_out_us += elapsed_us( start );
+}
+
+void host_session::impl::send_updates( bool world_acted )
+{
+    for( auto &[s, e] : slots ) {
+        flush_dead( e );
         if( !e.connected ) {
+            e.results.clear();
             continue;
         }
         for( const input_result_msg &r : e.results ) {
-            p->t.send( e.peer, encode( r ) );
-            p->st.results_sent++;
+            t.send( e.peer, encode( r ) );
+            st.results_sent++;
         }
         e.results.clear();
     }
-    if( p->processed_this_tick ||
-        p->ticks_since_state >= static_cast<uint64_t>( std::max( 1, p->cfg.state_every_ticks ) ) ) {
-        const bytes frame = encode( snapshot() );
-        for( auto &[s, e] : p->slots ) {
-            if( e.connected ) {
-                p->t.send( e.peer, frame );
-                p->st.states_sent++;
-            }
+    // Something visible may have changed: an input ran, a player joined or
+    // left, the world acted (monsters move per turn), or a player moved or
+    // was hurt by other means (the host's own actions, effects).
+    std::vector<int64_t> digest = players_digest();
+    const bool changed = processed_this_tick || world_acted || calendar::turn != last_turn ||
+                         digest != last_digest;
+    last_turn = calendar::turn;
+    last_digest = std::move( digest );
+    processed_this_tick = false;
+    const int heartbeat = std::max( 1, cfg.state_every_ticks );
+    for( auto &[s, e] : slots ) {
+        if( !e.connected ) {
+            continue;
         }
-        p->ticks_since_state = 0;
-        p->processed_this_tick = false;
+        const bool beat = e.ticks_since_sent >= static_cast<uint64_t>( heartbeat );
+        if( !changed && !beat && !e.dirty ) {
+            continue;
+        }
+        const bytes frame = encode( build_state( s, nullptr ) );
+        st.states_built++;
+        const bool same = !beat && !e.dirty && frame.size() == e.last_state.size() &&
+                          std::equal( frame.begin() + state_header_size, frame.end(),
+                                      e.last_state.begin() + state_header_size );
+        if( same ) {
+            st.states_unchanged++;
+            continue;
+        }
+        t.send( e.peer, frame );
+        st.states_sent++;
+        st.state_bytes += frame.size();
+        e.last_state = frame;
+        e.ticks_since_sent = 0;
+        e.dirty = false;
     }
-    p->st.pump_out_us += elapsed_us( start );
 }
 
 int host_session::connected_clients() const
@@ -589,33 +1177,36 @@ bool host_session::slot_connected( int slot ) const
 state_msg host_session::snapshot() const
 {
     state_msg m;
-    m.turn = to_turns<int64_t>( calendar::turn - calendar::turn_zero );
+    m.turn = game_turn();
     m.tick = static_cast<uint32_t>( p->st.ticks );
-    for( const coop_players::player_info &pi : coop_players::active_players() ) {
-        player_state ps;
-        ps.slot = static_cast<uint8_t>( pi.slot );
-        ps.character_id = pi.id.get_value();
-        ps.alive = pi.state == coop_players::life_state::alive;
-        ps.connected = pi.is_host;
-        auto it = p->slots.find( pi.slot );
-        if( it != p->slots.end() ) {
-            ps.connected = it->second.connected;
-        }
-        if( const Character *c = coop_players::find_player( pi.slot ) ) {
-            const tripoint_abs_ms pos = c->pos_abs();
-            ps.x = pos.x();
-            ps.y = pos.y();
-            ps.z = pos.z();
-            ps.hp = c->get_hp();
-            ps.moves = c->get_moves();
-        }
-        m.players.push_back( ps );
-    }
+    m.players = p->player_states( 0 );
     return m;
+}
+
+state_msg host_session::state_for( int slot ) const
+{
+    return p->build_state( slot, nullptr );
+}
+
+uint32_t host_session::monster_id( const monster &m ) const
+{
+    for( const shared_ptr_fast<monster> &mp : get_creature_tracker().get_monsters_list() ) {
+        if( mp.get() == &m ) {
+            return p->id_of( mp );
+        }
+    }
+    return 0;
+}
+
+size_t host_session::pending_inputs( int slot ) const
+{
+    auto it = p->slots.find( slot );
+    return it == p->slots.end() ? 0 : it->second.queue.size();
 }
 
 const host_session::stats &host_session::get_stats() const
 {
+    p->st.state_build_us = p->st_build_us;
     return p->st;
 }
 
@@ -718,6 +1309,59 @@ bool bot_client::send_wait()
     m.seq = next_seq++;
     m.action = input_action::wait;
     return send_input( m );
+}
+
+bool bot_client::send_action( input_action a, int dx, int dy, const std::string &item )
+{
+    input_msg m;
+    m.seq = next_seq++;
+    m.action = a;
+    m.dx = static_cast<int8_t>( dx );
+    m.dy = static_cast<int8_t>( dy );
+    m.item = item;
+    return send_input( m );
+}
+
+bool bot_client::send_attack( int dx, int dy )
+{
+    return send_action( input_action::attack, dx, dy );
+}
+
+bool bot_client::send_pickup( int dx, int dy, const std::string &item )
+{
+    return send_action( input_action::pickup, dx, dy, item );
+}
+
+bool bot_client::send_open( int dx, int dy )
+{
+    return send_action( input_action::open_door, dx, dy );
+}
+
+bool bot_client::send_close( int dx, int dy )
+{
+    return send_action( input_action::close_door, dx, dy );
+}
+
+int bot_client::count( input_status s ) const
+{
+    int n = 0;
+    for( const input_result_msg &r : results ) {
+        n += r.status == s ? 1 : 0;
+    }
+    return n;
+}
+
+const monster_state *bot_client::monster_by_id( uint32_t id ) const
+{
+    if( !last_state ) {
+        return nullptr;
+    }
+    for( const monster_state &m : last_state->monsters ) {
+        if( m.id == id ) {
+            return &m;
+        }
+    }
+    return nullptr;
 }
 
 bool bot_client::send_raw( const bytes &frame )

@@ -663,6 +663,7 @@ bytes encode( const hello_msg &m )
     w.str( m.content_hash );
     w.str( m.name );
     w.str( m.token );
+    w.u8( m.flags );
     return w.b;
 }
 
@@ -690,6 +691,7 @@ bytes encode( const input_msg &m )
     w.u8( static_cast<uint8_t>( m.action ) );
     w.i8( m.dx );
     w.i8( m.dy );
+    w.str( m.item );
     return w.b;
 }
 
@@ -698,10 +700,13 @@ bytes encode( const input_result_msg &m )
     writer w( msg_type::input_result );
     w.u32( m.seq );
     w.u8( static_cast<uint8_t>( m.status ) );
+    w.u8( static_cast<uint8_t>( m.reason ) );
     w.i32( m.x );
     w.i32( m.y );
     w.i32( m.z );
     w.i64( m.turn );
+    w.i32( m.detail );
+    w.str( m.text );
     return w.b;
 }
 
@@ -723,7 +728,37 @@ bytes encode( const state_msg &m )
         w.i32( p.z );
         w.i32( p.hp );
         w.i32( p.moves );
+        w.i32( p.hp_max );
     }
+    const size_t nm = std::min( m.monsters.size(), max_list );
+    w.u8( static_cast<uint8_t>( nm ) );
+    for( size_t i = 0; i < nm; ++i ) {
+        const monster_state &o = m.monsters[i];
+        w.u32( o.id );
+        w.str( o.type );
+        w.i32( o.x );
+        w.i32( o.y );
+        w.i32( o.z );
+        w.i32( o.hp );
+        w.i32( o.hp_max );
+        w.boolean( o.dead );
+        w.u8( o.target_slot );
+    }
+    w.boolean( m.self.has_value() );
+    if( m.self ) {
+        w.u8( m.self->slot );
+        w.str( m.self->wielded );
+        const size_t ni = std::min( m.self->items.size(), max_list );
+        w.u8( static_cast<uint8_t>( ni ) );
+        for( size_t i = 0; i < ni; ++i ) {
+            w.str( m.self->items[i] );
+        }
+    }
+    const bool view_ok = m.view_w <= max_view_size && m.view_h <= max_view_size &&
+                         m.view.size() == static_cast<size_t>( m.view_w ) * m.view_h;
+    w.u8( view_ok ? m.view_w : 0 );
+    w.u8( view_ok ? m.view_h : 0 );
+    w.str( view_ok ? m.view : std::string() );
     return w.b;
 }
 
@@ -788,7 +823,8 @@ std::optional<hello_msg> decode_hello( const bytes &frame )
     m.content_hash = r.str();
     m.name = r.str();
     m.token = r.str();
-    if( !r.done() ) {
+    m.flags = r.u8();
+    if( !r.done() || ( m.flags & ~hello_want_view ) != 0 ) {
         return std::nullopt;
     }
     return m;
@@ -827,7 +863,8 @@ std::optional<input_msg> decode_input( const bytes &frame )
     const uint8_t action = r.u8();
     m.dx = r.i8();
     m.dy = r.i8();
-    if( !r.done() || action > static_cast<uint8_t>( input_action::move ) ) {
+    m.item = r.str();
+    if( !r.done() || action > max_input_action || m.item.size() > 128 ) {
         return std::nullopt;
     }
     m.action = static_cast<input_action>( action );
@@ -840,14 +877,18 @@ std::optional<input_result_msg> decode_input_result( const bytes &frame )
     input_result_msg m;
     m.seq = r.u32();
     const uint8_t status = r.u8();
+    const uint8_t reason = r.u8();
     m.x = r.i32();
     m.y = r.i32();
     m.z = r.i32();
     m.turn = r.i64();
-    if( !r.done() || status > static_cast<uint8_t>( input_status::invalid ) ) {
+    m.detail = r.i32();
+    m.text = r.str();
+    if( !r.done() || status > max_input_status || reason > max_result_reason ) {
         return std::nullopt;
     }
     m.status = static_cast<input_status>( status );
+    m.reason = static_cast<result_reason>( reason );
     return m;
 }
 
@@ -872,10 +913,51 @@ std::optional<state_msg> decode_state( const bytes &frame )
         p.z = r.i32();
         p.hp = r.i32();
         p.moves = r.i32();
+        p.hp_max = r.i32();
         if( p.slot < 1 || p.slot > 4 ) {
             return std::nullopt;
         }
         m.players.push_back( p );
+    }
+    const size_t nm = r.u8();
+    if( nm > max_list ) {
+        return std::nullopt;
+    }
+    for( size_t i = 0; i < nm && r.ok; ++i ) {
+        monster_state o;
+        o.id = r.u32();
+        o.type = r.str();
+        o.x = r.i32();
+        o.y = r.i32();
+        o.z = r.i32();
+        o.hp = r.i32();
+        o.hp_max = r.i32();
+        o.dead = r.boolean();
+        o.target_slot = r.u8();
+        if( o.target_slot > 4 ) {
+            return std::nullopt;
+        }
+        m.monsters.push_back( o );
+    }
+    if( r.boolean() ) {
+        self_state me;
+        me.slot = r.u8();
+        me.wielded = r.str();
+        const size_t ni = r.u8();
+        if( ni > max_list || me.slot < 1 || me.slot > 4 ) {
+            return std::nullopt;
+        }
+        for( size_t i = 0; i < ni && r.ok; ++i ) {
+            me.items.push_back( r.str() );
+        }
+        m.self = me;
+    }
+    m.view_w = r.u8();
+    m.view_h = r.u8();
+    m.view = r.str();
+    if( m.view_w > max_view_size || m.view_h > max_view_size ||
+        m.view.size() != static_cast<size_t>( m.view_w ) * m.view_h ) {
+        return std::nullopt;
     }
     if( !r.done() ) {
         return std::nullopt;

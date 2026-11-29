@@ -207,6 +207,9 @@ void on_avatar_process_turn( avatar &u, int moves_before )
 {
     state().pending_turn_moves = u.get_moves() - moves_before;
     u.set_moves( moves_before );
+    // P1-5: monsters and the world have acted for this turn; a host session
+    // sends the results now instead of on the next tick.
+    coop_players::notify_turn_end();
 }
 
 bool run_player_phase( avatar &u,

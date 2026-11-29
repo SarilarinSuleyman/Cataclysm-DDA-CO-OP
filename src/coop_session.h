@@ -17,6 +17,19 @@
 // The session is pumped from coop_players' tick hooks: receive before the
 // players act, send results and state after.
 //
+// P1-5 (docs/coop/P1-5_playable_gameplay.md) adds gameplay on the same seams:
+//   - actions: move (opens closed doors like vanilla), wait, melee attack,
+//     pickup, open/close door. Each is validated by the host and executed
+//     with the existing CDDA code (Character::move_to, melee_attack, map
+//     door functions, Character::i_add), never re-implemented;
+//   - input policy: a small per-slot buffer (newest input wins when full),
+//     expiry of inputs that waited too long, a per-connection rate limit and
+//     a flood cut-off (section "Input policy" in the P1-5 report);
+//   - state: per-recipient snapshots with all players (public fields), the
+//     monsters that recipient's character can see, private self state for the
+//     recipient only, and optionally a small glyph view. A snapshot is rebuilt
+//     only when something can have changed and sent only when it differs.
+//
 // bot_client is a thin client with no game access (safe on another thread or
 // in another process). It handshakes, sends scripted inputs and mirrors what
 // the host sends back.
@@ -35,6 +48,7 @@
 
 #include "coop_net.h"
 
+class monster;
 class npc;
 
 namespace coop_session
@@ -48,11 +62,31 @@ struct host_config {
     // Creates (or finds) the character for a newly assigned slot. The default
     // spawns a fresh NPC-backed character next to the host.
     std::function<npc *( int slot )> make_character;
-    // Inputs queued per slot beyond this are answered as invalid.
-    size_t max_queued_inputs = 32;
-    // A state snapshot is sent after every tick in which an input was
-    // processed, and at least every this many ticks.
+    // ---- input policy (P1-5) ----
+    // Inputs waiting per slot. A new input while the buffer is full replaces
+    // the oldest waiting one (answered `superseded`): the newest intent wins.
+    size_t max_queued_inputs = 4;
+    // An input that waited longer than this many ticks for its character is
+    // dropped unexecuted (answered `stale`). 30 ticks = 3 turns at T = 10.
+    int stale_after_ticks = 30;
+    // Per-connection rate limit (token bucket): sustained inputs per tick and
+    // burst size. Inputs above it are answered `rate_limited`.
+    double inputs_per_tick = 1.0;
+    double input_burst = 16.0;
+    // More frames than this from one connection in one tick is a flood: the
+    // connection is closed (the slot stays reserved, as for any disconnect).
+    int max_frames_per_tick = 64;
+    // ---- state (P1-5) ----
+    // A recipient's snapshot is rebuilt when something may have changed (an
+    // input was processed, a turn passed, a player joined or left) and sent
+    // only when it differs from the last one sent, plus at least every this
+    // many ticks as a heartbeat.
     int state_every_ticks = 10;
+    // Monsters within this distance that the recipient's character sees.
+    int monster_radius = 30;
+    size_t max_monsters = 64;
+    // Local glyph view radius for clients that ask for it (hello_want_view).
+    int view_radius = 10;
     // Required handshake values; empty means "use the local value".
     std::string build;
     std::string content_hash;
@@ -74,12 +108,21 @@ class host_session
         // Also called by the tick hooks while started.
         void pump_in();
         void pump_out();
+        // Called by the turn-end hook: sends results and changed states after
+        // monsters and the world have acted.
+        void flush_turn();
 
         int connected_clients() const;
         bool slot_reserved( int slot ) const;
         bool slot_connected( int slot ) const;
-        // Snapshot the session would send now.
+        // Players-only snapshot (public fields), as in P1-4.
         coop_net::state_msg snapshot() const;
+        // The full snapshot the session would send to `slot` now.
+        coop_net::state_msg state_for( int slot ) const;
+        // Session id of a monster as clients see it (assigns one if new).
+        uint32_t monster_id( const monster &m ) const;
+        // Inputs waiting for a slot's character.
+        size_t pending_inputs( int slot ) const;
 
         struct stats {
             uint64_t ticks = 0;
@@ -92,6 +135,18 @@ class host_session
             uint64_t inputs_applied = 0;
             uint64_t inputs_blocked = 0;
             uint64_t inputs_invalid = 0;
+            uint64_t inputs_superseded = 0;
+            uint64_t inputs_stale = 0;
+            uint64_t inputs_rate_limited = 0;
+            uint64_t floods = 0;
+            uint64_t attacks = 0;
+            uint64_t pickups = 0;
+            uint64_t doors = 0;
+            uint64_t states_built = 0;
+            uint64_t states_unchanged = 0;
+            uint64_t state_bytes = 0;
+            uint64_t state_build_us = 0;
+            uint64_t execute_us = 0;
             uint64_t results_sent = 0;
             uint64_t states_sent = 0;
             uint64_t ui_requests_sent = 0;
@@ -118,6 +173,17 @@ class bot_client
         void pump();
         bool send_move( int dx, int dy );
         bool send_wait();
+        bool send_attack( int dx, int dy );
+        bool send_pickup( int dx, int dy, const std::string &item = std::string() );
+        bool send_open( int dx, int dy );
+        bool send_close( int dx, int dy );
+        bool send_action( coop_net::input_action a, int dx, int dy,
+                          const std::string &item = std::string() );
+        // Inputs sent whose result has not arrived yet.
+        size_t in_flight() const {
+            return sent_at.size();
+        }
+        int count( coop_net::input_status s ) const;
         bool send_raw( const coop_net::bytes &frame );
         bool answer_ui( uint32_t request_id, int value );
         void leave();               // bye + disconnect
@@ -126,6 +192,7 @@ class bot_client
             return slot != 0;
         }
         const coop_net::player_state *state_of( int slot ) const;
+        const coop_net::monster_state *monster_by_id( uint32_t id ) const;
 
         int slot = 0;
         int32_t character_id = 0;
