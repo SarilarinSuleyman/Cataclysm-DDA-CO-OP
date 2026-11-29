@@ -444,12 +444,12 @@ TEST_CASE( "coop_p14_invalid_connections_cannot_create_slots", "[coop_p14]" )
         // A connected player's invalid inputs are answered and never executed.
         bot_client &c2 = *players[0];
         const tripoint_abs_ms before = coop_players::find_player( c2.slot )->pos_abs();
-        input_msg far;
-        far.seq = 50;
-        far.action = input_action::move;
-        far.dx = 5;
-        c2.send_raw( encode( far ) );
-        input_msg replay = far;
+        input_msg out_of_range;
+        out_of_range.seq = 50;
+        out_of_range.action = input_action::move;
+        out_of_range.dx = 5;
+        c2.send_raw( encode( out_of_range ) );
+        input_msg replay = out_of_range;
         replay.dx = 1;                                    // same seq: replay
         c2.send_raw( encode( replay ) );
         fx.turn( { &c2 } );

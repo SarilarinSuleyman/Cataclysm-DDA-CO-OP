@@ -246,8 +246,9 @@ void apply_players( const state_msg &st )
                 }
                 continue;
             }
-            const bool far = !s.placed || u.posz() != pos.z() || rl_dist( u.pos_abs(), pos ) > 40;
-            if( far ) {
+            // (Not named "far": <windows.h> defines far and near as macros.)
+            const bool jump = !s.placed || u.posz() != pos.z() || rl_dist( u.pos_abs(), pos ) > 40;
+            if( jump ) {
                 // First placement or a jump: load the area around the host's
                 // position, then stand there. Creatures are unloaded.
                 g->place_player_overmap( project_to<coords::omt>( pos ), false );
