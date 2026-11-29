@@ -326,6 +326,17 @@ TEST_CASE( "coop_p15_protocol_v2_round_trip_and_validation", "[coop_p15]" )
     CHECK_FALSE( decode_state( encode( s ) ) );
 }
 
+TEST_CASE( "coop_p15_keyboard_timeout_is_not_an_action", "[coop_p15]" )
+{
+    // P1-5 fix for the P1-1 keyboard path: a key wait that ended at the tick
+    // deadline is noted once and taken once; it must not look like an action,
+    // or the scheduler polls the keyboard forever within one tick.
+    CHECK_FALSE( coop_clock::take_input_timeout() );
+    coop_clock::note_input_timeout();
+    CHECK( coop_clock::take_input_timeout() );
+    CHECK_FALSE( coop_clock::take_input_timeout() );
+}
+
 TEST_CASE( "coop_p15_players_move_independently", "[coop_p15]" )
 {
     play_fixture fx;
@@ -379,13 +390,15 @@ TEST_CASE( "coop_p15_players_move_independently", "[coop_p15]" )
         m.action = input_action::move;
         m.dx = 2;
         return m;
-    }() ) );
+    }
+    () ) );
     c.send_raw( encode( [&]() {
         input_msg m;
         m.seq = c.next_seq++;
         m.action = input_action::move;      // no direction
         return m;
-    }() ) );
+    }
+    () ) );
     const tripoint_bub_ms wall = character_of( c ).pos_bub() + tripoint_rel_ms( 0, -1, 0 );
     get_map().ter_set( wall, ter_str_id( "t_wall" ) );
     c.send_move( 0, -1 );
@@ -543,7 +556,8 @@ TEST_CASE( "coop_p15_one_client_cannot_flood_the_host", "[coop_p15]" )
         CHECK( s.host->slot_connected( bad.slot ) );
         CHECK( bad.count( input_status::rate_limited ) >= 250 );
         // Accepted inputs are bounded by the rate: burst + 1 per tick.
-        const int accepted = static_cast<int>( bad.results.size() ) - bad.count( input_status::rate_limited );
+        const int accepted = static_cast<int>( bad.results.size() ) - bad.count(
+                                 input_status::rate_limited );
         CHECK( accepted <= 16 + 10 * 11 );
         CHECK( honest.count( input_status::applied ) == 10 );
         CHECK( honest.count( input_status::rate_limited ) == 0 );
@@ -554,6 +568,10 @@ TEST_CASE( "coop_p15_players_see_each_other_and_reconnect_without_duplicates", "
 {
     play_fixture fx;
     fx.offsets = { { 2, 0 }, { -2, 0 }, { 0, 2 } };
+    // A wall that blocks part of everyone's view.
+    for( int y = -6; y <= 6; ++y ) {
+        get_map().ter_set( get_avatar().pos_bub() + tripoint_rel_ms( 5, y, 0 ), ter_str_id( "t_wall" ) );
+    }
     session_setup s( fx, 3, hello_want_view );
     for( int t = 0; t < 2; ++t ) {
         fx.turn( s.clients );
@@ -573,6 +591,22 @@ TEST_CASE( "coop_p15_players_see_each_other_and_reconnect_without_duplicates", "
             return st.view[static_cast<size_t>( y ) * st.view_w + x];
         };
         CHECK( glyph_at( mine ) == '@' );
+        // The view shows exactly the tiles the character can see
+        // (Character::sees), nothing more.
+        map &here = get_map();
+        const npc &me = character_of( *c );
+        int mismatches = 0;
+        for( int y = 0; y < st.view_h; ++y ) {
+            for( int x = 0; x < st.view_w; ++x ) {
+                const tripoint_bub_ms q = me.pos_bub() + tripoint_rel_ms( x - st.view_w / 2, y - st.view_h / 2, 0 );
+                if( !here.inbounds( q ) || q == me.pos_bub() ) {
+                    continue;
+                }
+                const bool shown = st.view[static_cast<size_t>( y ) * st.view_w + x] != ' ';
+                mismatches += shown != me.sees( here, q ) ? 1 : 0;
+            }
+        }
+        CHECK( mismatches == 0 );
         CHECK( glyph_at( get_avatar().pos_abs() ) == '1' );
         for( bot_client *other : s.clients ) {
             if( other != c ) {
@@ -633,7 +667,8 @@ TEST_CASE( "coop_p15_zombies_target_host_and_remote_players", "[coop_p15]" )
     map &here = get_map();
 
     SECTION( "a zombie near the host targets the host" ) {
-        monster &z = spawn_test_monster( "mon_zombie", get_avatar().pos_bub() + tripoint_rel_ms( 4, 0, 0 ) );
+        monster &z = spawn_test_monster( "mon_zombie", get_avatar().pos_bub() + tripoint_rel_ms( 4, 0,
+                                         0 ) );
         for( int t = 0; t < 3; ++t ) {
             fx.turn( s.clients );
         }
@@ -762,12 +797,23 @@ TEST_CASE( "coop_p15_remote_player_melee", "[coop_p15]" )
     int hits = 0;
     int attacks = 0;
     while( !z.is_dead() && attacks < 40 ) {
+        // A melee swing can cost more than a turn of moves: send the next
+        // one when the character can act, and wait for its own result.
+        for( int t = 0; t < 10 && p2.get_moves() <= 0; ++t ) {
+            fx.turn( s.clients );
+        }
         const int hp_before = z.get_hp();
+        const uint32_t seq = c2.next_seq;
         c2.send_attack( 1, 0 );
-        fx.turn( s.clients );
-        fx.turn( s.clients );
+        const auto answered = [&]() {
+            return !c2.results.empty() && c2.results.back().seq == seq;
+        };
+        for( int t = 0; t < 6 && !answered(); ++t ) {
+            fx.turn( s.clients );
+        }
+        fx.turn( s.clients );   // the turn-end state after the swing
         ++attacks;
-        REQUIRE_FALSE( c2.results.empty() );
+        REQUIRE( answered() );
         const input_result_msg &r = c2.results.back();
         REQUIRE( r.status == input_status::applied );
         CHECK( r.detail == hp_before - std::max( 0, z.get_hp() ) );
@@ -996,8 +1042,12 @@ TEST_CASE( "coop_p15_bench_gameplay", "[.][coop_bench_p15]" )
 {
     const char *env = std::getenv( "COOP_P15_TURNS" );
     const int turns = env ? std::max( 10, std::atoi( env ) ) : 100;
-    for( const int zombies : { 0, 20 } ) {
-        for( const int players : { 1, 2, 4 } ) {
+    for( const int zombies : {
+             0, 20
+         } ) {
+        for( const int players : {
+                 1, 2, 4
+             } ) {
             play_fixture fx;
             fx.offsets = { { 8, 0 }, { -8, 0 }, { 0, 8 } };
             const long rss_before = rss_kb();
@@ -1015,11 +1065,18 @@ TEST_CASE( "coop_p15_bench_gameplay", "[.][coop_bench_p15]" )
                     z.set_hp( 100000 );
                 }
             }
-            for( int i = 0; i < players - 1; ++i ) {
-                npc &me = character_of( *s.clients[i] );
-                me.set_all_parts_hp_cur( 100000 );
-            }
-            get_avatar().set_all_parts_hp_cur( 100000 );
+            // Players are healed every turn so nobody dies and the load stays
+            // constant (healing is outside the timed section).
+            const auto heal_everyone = [&s]() {
+                std::vector<Character *> all = { &get_avatar() };
+                for( bot_client *c : s.clients ) {
+                    all.push_back( &character_of( *c ) );
+                }
+                for( Character *ch : all ) {
+                    ch->clear_effects();
+                    ch->set_all_parts_hp_to_max();
+                }
+            };
             const host_session::stats before = s.host->get_stats();
             std::vector<int64_t> turn_us;
             for( int t = 0; t < turns; ++t ) {
@@ -1042,6 +1099,7 @@ TEST_CASE( "coop_p15_bench_gameplay", "[.][coop_bench_p15]" )
                         }
                     }
                 }
+                heal_everyone();
                 const auto t0 = std::chrono::steady_clock::now();
                 fx.turn( s.clients );
                 turn_us.push_back( std::chrono::duration_cast<std::chrono::microseconds>(

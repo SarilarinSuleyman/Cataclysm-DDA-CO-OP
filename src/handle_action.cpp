@@ -2343,7 +2343,10 @@ bool game::do_regular_action( action_id &act, avatar &player_character,
         case ACTION_TIMEOUT:
             if( coop_clock::input_deadline_active() ) {
                 // Clock scheduler: no key before the tick deadline costs nothing;
-                // game time advances on its own.
+                // game time advances on its own. P1-5 fix: tell the scheduler
+                // that this was no action, so it ends the tick instead of
+                // polling the keyboard again (handle_action() returns true).
+                coop_clock::note_input_timeout();
                 break;
             }
             if( check_safe_mode_allowed( false ) ) {

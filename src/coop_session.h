@@ -217,6 +217,16 @@ class bot_client
         bool send_input( const coop_net::input_msg &m );
 };
 
+// P1-5 manual testing with a real game: when the environment variable
+// CATA_COOP_HOST=<port> is set and the COOP_CLOCK_SCHEDULER option is on, the
+// running game starts hosting on that port (called once per turn from
+// game::do_turn(); does nothing otherwise). CATA_COOP_BIND sets the listen
+// address (default 127.0.0.1; 0.0.0.0 for LAN tests). CATA_COOP_INFO=<file>
+// writes the port, build id and content hash a client needs for the handshake.
+void env_host_poll();
+// The session started by env_host_poll(), or nullptr.
+host_session *env_host();
+
 } // namespace coop_session
 
 #endif // CATA_SRC_COOP_SESSION_H

@@ -184,6 +184,24 @@ bool input_deadline_active()
     return state().deadline_active;
 }
 
+static bool &input_timed_out()
+{
+    static bool b = false;
+    return b;
+}
+
+void note_input_timeout()
+{
+    input_timed_out() = true;
+}
+
+bool take_input_timeout()
+{
+    const bool was = input_timed_out();
+    input_timed_out() = false;
+    return was;
+}
+
 time_point input_deadline()
 {
     return state().deadline;

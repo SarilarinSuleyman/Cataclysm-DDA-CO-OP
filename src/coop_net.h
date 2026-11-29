@@ -92,8 +92,10 @@ class loopback_hub
 class tcp_host_transport : public transport
 {
     public:
-        // Listens on 127.0.0.1:port (0 = any free port).
-        explicit tcp_host_transport( uint16_t port = 0 );
+        // Listens on bind_address:port (0 = any free port). The default only
+        // accepts connections from this machine; "0.0.0.0" accepts LAN peers.
+        explicit tcp_host_transport( uint16_t port = 0,
+                                     const std::string &bind_address = "127.0.0.1" );
         ~tcp_host_transport() override;
         bool listening() const;
         uint16_t port() const;

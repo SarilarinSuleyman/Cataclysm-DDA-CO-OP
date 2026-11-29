@@ -1,6 +1,9 @@
 #include "coop_session.h"
 
 #include <algorithm>
+#include <cstdlib>
+#include <fstream>
+#include <locale>
 #include <set>
 #include <utility>
 
@@ -19,9 +22,12 @@
 #include "get_version.h"
 #include "item.h"
 #include "item_location.h"
+#include "level_cache.h"
 #include "line.h"
 #include "map.h"
 #include "mapdata.h"
+#include "messages.h"
+#include "debug.h"
 #include "memory_fast.h"
 #include "monster.h"
 #include "mtype.h"
@@ -33,6 +39,7 @@
 #include "visitable.h"
 #include "worldfactory.h"
 
+static const efftype_id effect_no_sight( "no_sight" );
 static const faction_id faction_your_followers( "your_followers" );
 
 namespace coop_session
@@ -528,7 +535,8 @@ void host_session::impl::answer( slot_entry &e, uint32_t seq, input_status statu
 void host_session::impl::expire_stale( slot_entry &e )
 {
     while( !e.queue.empty() &&
-           st.ticks - e.queue.front().arrived > static_cast<uint64_t>( std::max( 0, cfg.stale_after_ticks ) ) ) {
+           st.ticks - e.queue.front().arrived > static_cast<uint64_t>( std::max( 0,
+                   cfg.stale_after_ticks ) ) ) {
         answer( e, e.queue.front().m.seq, input_status::stale, result_reason::expired );
         e.queue.pop_front();
     }
@@ -949,11 +957,38 @@ state_msg host_session::impl::build_state( int slot,
             m.view_h = m.view_w;
             m.view.reserve( static_cast<size_t>( m.view_w ) * m.view_h );
             creature_tracker &creatures = get_creature_tracker();
+            // Same rule as Character::sees( tile ) / Creature::sees( tile ),
+            // with the character's sight ranges computed once per snapshot
+            // instead of three times per tile.
+            const int clairvoyance = me->clairvoyance();
+            const int range_day = me->sight_range( default_daylight_level() );
+            const int range_night = me->sight_range( 0 );
+            const int range_max = std::max( range_day, range_night );
+            const bool no_sight = me->has_effect( effect_no_sight );
+            std::map<float, int> range_at_light;
+            const auto tile_visible = [&]( const tripoint_bub_ms & q ) {
+                const int wanted = rl_dist( my_pos, q );
+                if( wanted < MAX_CLAIRVOYANCE && wanted < clairvoyance ) {
+                    return true;
+                }
+                const float light = here.ambient_light_at( q );
+                auto cached = range_at_light.find( light );
+                if( cached == range_at_light.end() ) {
+                    cached = range_at_light.emplace( light, me->sight_range( light ) ).first;
+                }
+                const int range_min = std::min( cached->second, range_max );
+                const bool lit = light > here.get_cache_ref( q.z() ).natural_light_level_cache;
+                if( !( wanted <= range_min || ( wanted <= range_max && lit ) ) ) {
+                    return false;
+                }
+                const int range = no_sight ? 1 : lit ? MAX_VIEW_DISTANCE : range_min;
+                return here.sees( my_pos, q, range );
+            };
             for( int dy = -r; dy <= r; ++dy ) {
                 for( int dx = -r; dx <= r; ++dx ) {
                     const tripoint_bub_ms q = my_pos + tripoint_rel_ms( dx, dy, 0 );
                     char g = ' ';
-                    if( here.inbounds( q ) && ( ( dx == 0 && dy == 0 ) || me->sees( here, q ) ) ) {
+                    if( here.inbounds( q ) && ( ( dx == 0 && dy == 0 ) || tile_visible( q ) ) ) {
                         if( const Creature *c = creatures.creature_at( q ) ) {
                             if( c == me ) {
                                 g = '@';
@@ -1208,6 +1243,77 @@ const host_session::stats &host_session::get_stats() const
 {
     p->st.state_build_us = p->st_build_us;
     return p->st;
+}
+
+// ---------------------------------------------------------------------------
+// env_host_poll: hosting from a real game for manual tests
+// ---------------------------------------------------------------------------
+
+namespace
+{
+
+struct env_host_state {
+    bool tried = false;
+    std::unique_ptr<tcp_host_transport> transport;
+    std::unique_ptr<host_session> session;
+};
+
+env_host_state &env_state()
+{
+    static env_host_state s;
+    return s;
+}
+
+} // namespace
+
+void env_host_poll()
+{
+    env_host_state &s = env_state();
+    if( s.tried ) {
+        return;
+    }
+    const char *port_env = std::getenv( "CATA_COOP_HOST" );
+    if( port_env == nullptr ) {
+        s.tried = true;
+        return;
+    }
+    s.tried = true;
+    if( !coop_clock::enabled() ) {
+        add_msg( m_bad, "Co-op host not started: turn on the debug option "
+                 "\"[co-op prototype] Clock-driven scheduler\" and reload." );
+        DebugLog( D_WARNING, D_MAIN ) << "co-op host: COOP_CLOCK_SCHEDULER is off";
+        return;
+    }
+    const int port = std::atoi( port_env );
+    const char *bind_env = std::getenv( "CATA_COOP_BIND" );
+    const std::string bind = bind_env != nullptr ? bind_env : "127.0.0.1";
+    if( port <= 0 || port > 65535 ) {
+        add_msg( m_bad, "Co-op host not started: bad port \"%s\".", port_env );
+        return;
+    }
+    s.transport = std::make_unique<tcp_host_transport>( static_cast<uint16_t>( port ), bind );
+    if( !s.transport->listening() ) {
+        add_msg( m_bad, "Co-op host not started: cannot listen on %s:%d.", bind, port );
+        s.transport.reset();
+        return;
+    }
+    s.session = std::make_unique<host_session>( *s.transport );
+    s.session->start();
+    add_msg( m_good, "Co-op host listening on %s:%d (prototype, up to 3 remote players).",
+             bind, port );
+    DebugLog( D_INFO, D_MAIN ) << "co-op host listening on " << bind << ":" << port
+                               << " build=" << local_build_id() << " content=" << local_content_hash();
+    if( const char *info = std::getenv( "CATA_COOP_INFO" ) ) {
+        std::ofstream f( info );
+        f.imbue( std::locale::classic() );
+        f << "port=" << port << "\n" << "build=" << local_build_id() << "\n"
+          << "content=" << local_content_hash() << "\n";
+    }
+}
+
+host_session *env_host()
+{
+    return env_state().session.get();
 }
 
 // ---------------------------------------------------------------------------

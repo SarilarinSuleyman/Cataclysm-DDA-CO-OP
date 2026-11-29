@@ -31,6 +31,7 @@
 #include "clzones.h"
 #include "coop_clock.h"
 #include "coop_players.h"
+#include "coop_session.h"
 #include "coordinates.h"
 #include "debug.h"
 #include "debug_capture.h"
@@ -840,6 +841,8 @@ bool game::do_turn()
         sfx::do_hearing_loss();
     }
 
+    // Co-op prototype P1-5: optional hosting for manual tests (CATA_COOP_HOST).
+    coop_session::env_host_poll();
     // avatar processes human input through handle_action()
     if( coop_clock::enabled() && uquit != QUIT_WATCH ) {
         // Co-op prototype P1-1: the player phase runs on a real-time clock
@@ -873,6 +876,11 @@ bool game::do_turn()
             }
             if( is_game_over() ) {
                 return coop_clock::action_result::game_over;
+            }
+            // P1-5 fix: a key wait that ended at the tick deadline is not an
+            // action, although handle_action() reports it as one.
+            if( coop_clock::take_input_timeout() && u.get_moves() == pre_moves ) {
+                return coop_clock::action_result::idle;
             }
             return acted || u.get_moves() != pre_moves ? coop_clock::action_result::acted :
                    coop_clock::action_result::idle;

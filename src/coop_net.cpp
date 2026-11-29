@@ -273,8 +273,13 @@ class tcp_host_transport::impl
         std::map<peer_id, tcp_stream> peers;
 };
 
-tcp_host_transport::tcp_host_transport( uint16_t port ) : p( std::make_unique<impl>() )
+tcp_host_transport::tcp_host_transport( uint16_t port, const std::string &bind_address )
+    : p( std::make_unique<impl>() )
 {
+    in_addr bind_to{};
+    if( inet_pton( AF_INET, bind_address.c_str(), &bind_to ) != 1 ) {
+        return;
+    }
     p->listen_fd = ::socket( AF_INET, SOCK_STREAM, 0 );
     if( p->listen_fd < 0 ) {
         return;
@@ -283,7 +288,7 @@ tcp_host_transport::tcp_host_transport( uint16_t port ) : p( std::make_unique<im
     setsockopt( p->listen_fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof( one ) );
     sockaddr_in addr{};
     addr.sin_family = AF_INET;
-    addr.sin_addr.s_addr = htonl( INADDR_LOOPBACK );
+    addr.sin_addr = bind_to;
     addr.sin_port = htons( port );
     if( ::bind( p->listen_fd, reinterpret_cast<sockaddr *>( &addr ), sizeof( addr ) ) != 0 ||
         ::listen( p->listen_fd, 8 ) != 0 ) {
@@ -490,7 +495,8 @@ bool tcp_client_transport::is_open( peer_id ) const
 #else // _WIN32: not implemented in the prototype
 
 class tcp_host_transport::impl {};
-tcp_host_transport::tcp_host_transport( uint16_t ) : p( std::make_unique<impl>() ) {}
+tcp_host_transport::tcp_host_transport( uint16_t,
+                                        const std::string & ) : p( std::make_unique<impl>() ) {}
 tcp_host_transport::~tcp_host_transport() = default;
 bool tcp_host_transport::listening() const
 {

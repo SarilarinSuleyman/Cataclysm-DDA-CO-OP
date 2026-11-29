@@ -141,6 +141,11 @@ void set_time_source( time_source *source );   // nullptr = system
 // Deadline for game::get_player_input() while it waits for a key. Active only
 // while the scheduler is inside a player action.
 bool input_deadline_active();
+// P1-5 fix: the keyboard wait ended at the deadline without a key. The game's
+// input code notes it; the keyboard action takes it (and clears it) to report
+// "idle" so the tick ends instead of waiting for the keyboard again.
+void note_input_timeout();
+bool take_input_timeout();
 time_point input_deadline();
 time_point now();
 
