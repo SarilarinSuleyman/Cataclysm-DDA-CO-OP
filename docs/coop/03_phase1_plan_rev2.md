@@ -63,7 +63,8 @@
 **Dependencies:**
 - P1-0 → P1-1 → P1-2 → (P1-3 ∥ P1-4) → P1-5 → P1-6
 - *Amended 2026-11-29 (Q9): P1-0 → P1-1 → P1-2 → P1-3 → **clock separation** → P1-4 → P1-5 → P1-6. P1-3 and P1-4 are no longer parallel, because the clock separation sits between them.*
-- *Amended 2026-11-29 (Q11, combat mode, `06`):* combat mode is a recorded design direction and **not scheduled**. Proposed placement, awaiting the owner (`06` §5 item 10): a single-process combat-mode prototype with scripted players **after the clock separation and before P1-4**, because the turn barrier shapes the P1-4/P1-5 intent and ack protocol. Not started.
+- *Amended 2026-11-29 (Q11, combat mode, `06`):* ~~combat mode is a recorded design direction and **not scheduled**. Proposed placement, awaiting the owner (`06` §5 item 10)~~ …
+- *Amended 2026-11-29 (Q12, `06` §8 item 10): placement approved.* Order: P1-0 → P1-1 → P1-2 → P1-3 → **clock separation** → **combat-mode prototype** → P1-4 → P1-5 → P1-6. Neither new step has started.
 - P1-7 can run in parallel at any time.
 - P1-8 starts after P1-2, using its harness, and can run in parallel with P1-4 and later.
 
@@ -211,6 +212,38 @@
 - **Output:** a cost estimate to convert all ~1,304 modal call sites, extrapolated from the three flows and clearly labelled as an estimate.
 - **Risk / fallback:** some flows (for example multi-step crafting) are too entangled to split. Fallback: keep a short per-player "busy" state, so the character is vulnerable while in the menu but the world does not pause. That is a design decision for you.
 
+## Combat-mode prototype (scheduled by Q12; after the clock separation, before P1-4; not started)
+
+- **Goal:** a shared, host-authoritative, turn-based combat mode for 1, 2 and 4 scripted players in one process. Option A turn model (`06` §6, §8). A separate, reversible step behind an off-by-default option, with tests.
+- **Implementation goals (from `06` §8–§9):**
+  - per-player, host-side threat evaluation from each player's Safe Mode settings (distance, rules, ignore list)
+  - one shared danger evaluation used by combat entry and the fast-forward stop; survival interruptions such as bleeding kept separate
+  - global entry (automatic and manual) and synchronised exit at turn boundaries
+  - the round barrier on the P1-1 tick loop: CDDA moves per round, per-turn `monmove()`
+  - submission timeout, the inactive state and the safe automatic action; disconnected players auto-resolved
+  - remote long activities continue automatically with world-time credit per round
+  - world time advances `S_w` per resolved round (4.8 at 5 h/day)
+  - drivers take part; vehicle physics stays action time
+- **Tests (proposed):**
+  - entry triggered by each player individually
+  - one player's ignore list vs another's detection
+  - exit only when every player is safe
+  - manual exit refused while another player is threatened
+  - timeout, inactive and disconnect paths never block
+  - a remote crafter progresses without submissions
+  - world time is 4.8 s per round at 5 h/day; fuse and bleed timings are equal per round in both settings
+  - a solo player in combat mode behaves like vanilla turn-based play
+  - with the flag off: the full upstream suite unchanged
+- **Performance (Q12 #11; separate from the exploration benchmarks):**
+  - turn resolution time
+  - total and worst-case round processing cost
+  - time waiting for submissions
+  - 1, 2 and 4 players
+  - NPC-heavy and monster-heavy encounters
+  - geographically separated players
+  - memory overhead
+- **Open before coding:** `06` §9 proposals (timeouts, automatic action, driving default, exit rules for manual combat, Safe Mode defaults).
+
 ## P1-4: Transport abstraction, headless simulation process, bot clients
 
 - **Goal:** the simulation runs headless in its own process. Players, including the host, connect as clients over a channelled transport.
@@ -265,7 +298,9 @@
 
 ## P1-6: Fast-forward consent and danger stop
 
-> **Note (Q11, `06`):** fast-forward is unavailable while combat mode is active. The danger predicate here and the combat-mode trigger are proposed to be **one host-side, per-player threat predicate** (`06` §5 item 7).
+> **Note (Q11/Q12, `06` §8):** fast-forward is unavailable while combat mode is active. **Approved (Q12 #7):** the danger evaluation that stops fast-forward is the same one that starts combat mode. Bleeding and other survival interruptions are **separate** conditions that also stop fast-forward.
+>
+> *(Q11 wording, kept:)* fast-forward is unavailable while combat mode is active. The danger predicate here and the combat-mode trigger are proposed to be **one host-side, per-player threat predicate** (`06` §5 item 7).
 
 - **Goal:** the approved time-skip model, on top of P1-1/P1-2 (and P1-4 when networked).
 - **Implementation goals:**
@@ -377,6 +412,7 @@
 | Resync size and time | ✔ | ✔ | ✔ | P1-5 |
 | Fast-forward rate (game-hours per real minute) | ✔ | ✔ | ✔ | P1-6 |
 | Per-area RSS and tick cost (1/2/4 areas) | — | — | — | P1-8 |
+| **Combat mode** (Q12 #11): round resolution time, total and worst-case round cost, submission wait time, memory; NPC-heavy, monster-heavy and separated players | ✔ | ✔ | ✔ | combat-mode prototype |
 
 **Hardware:**
 - Measurements are recorded per machine, with CPU, RAM and OS.

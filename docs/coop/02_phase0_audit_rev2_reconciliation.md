@@ -103,10 +103,10 @@ The original wording is kept below as the record of what was asked.
 
 | Q | Decision | Effect on the plan |
 |---|---|---|
-| Q1: solo long activities | **Accept 1:1.** While other players are actively playing, a 2-hour craft takes 2 real hours and an 8-hour sleep takes 8, unless everyone agrees to fast-forward. One player's long activity never forces the rest of the world to wait or fast-forward. Players can interrupt or leave long activities and do other things, wherever CDDA's activity mechanics allow. **No personal activity speed multipliers for now.** | §C.3; P1-6 tests interrupting and resuming; R12 is accepted as a design property |
+| Q1: solo long activities *(partly superseded in combat mode by Q11/Q12; see §K and `06` §10)* | **Accept 1:1.** While other players are actively playing, a 2-hour craft takes 2 real hours and an 8-hour sleep takes 8, unless everyone agrees to fast-forward. One player's long activity never forces the rest of the world to wait or fast-forward. Players can interrupt or leave long activities and do other things, wherever CDDA's activity mechanics allow. **No personal activity speed multipliers for now.** | §C.3; P1-6 tests interrupting and resuming; R12 is accepted as a design property |
 | Q2: single connected player | **Free FF without consent** when only one player is connected. | §C.3a; P1-6 state machine has a solo path |
 | Q3: disconnect | The character **stays in the world and keeps being simulated** by the host. **No automatic teleport to safety.** **Configurable reconnection grace period.** Shared FF **stops immediately**. Consent **resets**, and resuming needs unanimous approval from the players connected at that moment. | §C.3b; P1-6 and P1-4 (session lifecycle) |
-| Q4: bubble centre | **Group-centred** prototype bubble. Temporary; must not become a permanent architectural limit. | P1-2; guardrails §D |
+| Q4: bubble centre | **Group-centred** prototype bubble. Temporary; must not become a permanent architectural limit. *(Q11/Q12: separate areas allowed, but one shared timeline, with no per-area time streams; `06` §10.)* | P1-2; guardrails §D |
 | Q5: co-op code reuse | Adapting useful code is **permitted**, provided its licence, attribution and copyright obligations are respected. Required notices are preserved and every reuse is documented. Licence compatibility is verified before any distribution. **The existing project is not the foundation of our game.** | New ground rule 8 in Phase 1: every reused fragment is logged in `docs/coop/THIRD_PARTY_REUSE.md` |
 | Q6: EOS portal | The **owner creates** the Epic Developer Portal organisation and product. When P1-7 is ready, Claude guides the owner through it step by step. **No other prototype is blocked on this.** | P1-7 deferred; the others proceed |
 
@@ -227,3 +227,22 @@ Full record, review and open points: `06_combat_mode_design.md`.
   - **Q3 disconnect handling:** a disconnected character needs an automatic action each round so the barrier never blocks.
 - **New risk R17:** combat triggering depends on per-player threat detection, but Safe Mode, monster info, scent and sound markers are avatar-only today (P1-2 report §8). The threat check must be made per player on the host before combat mode can be global.
 - **Effect on R5/R15 (host CPU):** while combat mode is active there are no real-time deadlines, so heavy fights cost round-resolution latency instead of tick overruns. The real-time budget still applies in exploration mode.
+- **Decision Q12 (owner, 2026-11-29; `06` §8):** answers to the combat-mode questions:
+  - **Time:** 1 resolved round = 1 action second = 4.8 world seconds at 5 h/day.
+  - **Scope:** combat is always global, for every connected player regardless of distance.
+  - **Detection:** each player's own Safe Mode settings, evaluated by the host for every player character.
+  - **Entry:** manual by any player, no cooldown.
+  - **Exit:** automatic when no player is threatened and the reactivation conditions are met; manual requests are decided by the host and never override another player's danger.
+  - **Inactive and disconnected players:** a timeout and a safe automatic action for inactive players; no waiting for disconnected players; remote long activities continue automatically.
+  - **Shared danger evaluation** for combat entry and the fast-forward stop, with **bleeding kept as a separate survival interruption**.
+  - **Turn model:** option A (CDDA moves, 1 game second per round).
+  - **Vehicles:** drivers take part in the same combat state.
+  - **Placement:** after the clock separation, before networking.
+  - **Combat performance:** measured separately from exploration.
+- **Superseded or extended by Q11/Q12** (full table: `06` §10):
+  - **Q1:** partly superseded. During combat every player moves at the shared round pace; remote activities continue automatically with world-time credit per round.
+  - **Q3:** extended, with auto-resolved rounds for disconnected players.
+  - **Q4 / independent locations:** kept for space, superseded for time. There are no per-area time streams.
+  - **Q7:** kept in exploration; in combat, action pacing follows resolved rounds.
+  - **Q10 #13:** refined. Bleeding is no longer part of the danger predicate.
+  - **Kept:** Q2, Q8, Q9.

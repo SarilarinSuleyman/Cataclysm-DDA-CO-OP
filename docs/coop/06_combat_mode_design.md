@@ -1,6 +1,11 @@
 # Combat mode: real-time exploration and shared turn-based combat
 
-- **Status:** design direction recorded from the owner, 2026-11-29 (decision **Q11**). **Not authorised for implementation.** No source code changed.
+- **Status:**
+  - Design direction recorded 2026-11-29 (decision **Q11**).
+  - The open questions of §5 were answered on 2026-11-29 (decision **Q12**, §8).
+  - The implementation step is **scheduled but not started** (§8 item 10, `03`).
+  - No source code changed.
+  - §1–§7 are kept as written at Q11. Where they differ from §8–§10, **§8–§10 win**.
 - **Related:**
   - `02` §K: reconciliation with earlier decisions
   - `03`: plan placement
@@ -137,6 +142,8 @@
 
 ## 5. Unresolved decisions (owner)
 
+*Answered by Q12 (§8), items 1–11. Kept as the record of the questions.*
+
 1. **World-time relation in combat:** 1 resolved round = 1 action second = `S_w` world seconds (Q10-consistent, **proposed**), or 1:1 world time during combat?
 2. **Scope:** does combat mode always include **every** connected player, even far away (as written), or should separation ever matter? (§4 item 1; the as-written global rule is recorded as the decision unless changed.)
 3. **Detection rules:** host-wide session rules, each player's own Safe Mode rules evaluated for their character, or both? How do per-player "ignore" and proximity settings apply?
@@ -175,3 +182,153 @@
 | World time during combat | §5 item 1; consistent with `04` §6 |
 | Conflicts with CDDA turn processing | §4 items 8 and 10; option A reuses `do_turn()` rather than replacing it |
 | Unresolved decisions | §5 |
+
+## 8. Decision Q12 (owner, 2026-11-29): answers to §5
+
+1. **World time during combat:**
+   - Each resolved round is **one action second**. At the default 5 h/day, **world time advances 4.8 s per resolved round** (1 s at 24 h/day).
+   - Physical actions are never sped up; long-term systems get their world-time progression.
+2. **Scope:**
+   - Combat mode **always** includes **every** connected player, regardless of distance.
+   - One shared combat state and one synchronised turn sequence.
+   - **No** local combat timelines and no independently advancing player bubbles.
+3. **Detection:**
+   - **Each player's own Safe Mode settings** are used: detection distance, rules and ignore list.
+   - The host evaluates the threat conditions **separately for every connected player**, authoritatively, for all player characters, not only its own avatar.
+   - If any player's conditions trigger, the whole session enters combat.
+   - One player's ignore list never prevents another player from detecting the same creature.
+4. **Manual entry:**
+   - Any player, any time, **no cooldown**.
+   - Repeated transitions are prevented **by the shared state itself**: entering while already in combat changes nothing.
+   - No world freeze; everything keeps processing through the shared turns.
+5. **Exit:**
+   - Automatic when **no player** has an active threat under the shared danger evaluation **and** the relevant Safe Mode reactivation conditions are satisfied.
+   - Any player may request a manual exit, but one player's request never ends combat while another player is in danger.
+   - **The host decides.**
+6. **Inactive and disconnected players:**
+   - No player can block the session indefinitely.
+   - Connected but inactive players: a configurable submission timeout, then a safe automatic action.
+   - Disconnected players: the host resolves their turn **without waiting**.
+   - Players in long activities far from combat are **not** asked to submit every round; their activity continues automatically.
+   - If locally threatened, the automatic behaviour prioritises safety (defend or hold position).
+   - Timeout defaults and edge cases are proposed in §9.
+7. **Shared danger evaluation:**
+   - **One** underlying danger evaluation drives both automatic combat entry (Safe Mode) and the fast-forward stop on threats.
+   - **Bleeding and other independent survival interruptions stay separate conditions**, not dependent on hostile detection.
+8. **Turn model: option A approved** (§6).
+   - The CDDA move-point and action system is kept.
+   - One round is one game second: players get their normal moves and act until they are spent or they end their turn.
+   - Monsters and NPCs keep per-turn processing.
+   - No Fallout-style initiative or AP system, unless a future technical review shows that CDDA's system cannot meet the requirements.
+9. **Vehicles:**
+   - Drivers take part in the same shared combat mode.
+   - Vehicle movement, collisions and crashes stay action time.
+   - No separate vehicle timeline.
+10. **Placement: approved.**
+    - The clock separation comes first.
+    - Then a shared combat-mode prototype with scripted players, before networking depends on the turn protocol.
+    - It is a separate, reversible step with tests (`03`).
+11. **Combat performance**, measured separately from the real-time exploration benchmarks, which stay as they are:
+    - turn resolution time
+    - total round processing cost
+    - worst-case round resolution
+    - time spent waiting for submissions
+    - 1, 2 and 4 players
+    - NPC-heavy and monster-heavy encounters
+    - geographically separated players
+    - memory overhead
+12. **Remote players and long activities** (additional requirement):
+    - Safe ongoing activities continue automatically while the shared turns progress.
+    - If a threat appears near that player, the character responds through the normal shared turn system.
+
+## 9. Submission timeouts, automatic actions and edge cases (proposed defaults; awaiting approval)
+
+### 9.1 Who must submit in a round
+
+| Player state at the start of a round | Must submit? | Wait | If nothing arrives |
+|---|---|---|---|
+| Has moves, no activity, not asleep | yes | the submission timeout | safe automatic action (§9.2) |
+| In moves debt (an earlier action still running) | no | 0 | the round proceeds, as in vanilla |
+| In a long activity and **not** locally threatened | no | 0 | **the activity continues** (Q9 world-time credit per round) |
+| In a long activity and locally threatened | the activity is interrupted (CDDA distraction rules, made non-blocking), so yes | the submission timeout | safe automatic action |
+| Asleep or unconscious | no | 0 | sleeps on; CDDA's existing wake-up rules apply; once awake, row 1 |
+| Disconnected | no | **0** (Q12 #6) | safe automatic action, every round, until reconnect; Q3 grace period and rules otherwise unchanged |
+| A menu is open | yes | the submission timeout | safe automatic action; the menu stays open and its choice is revalidated later (P1-3) |
+| Ended their turn ("end round") | no | 0 | remaining moves are spent waiting (`pause()`) |
+
+### 9.2 Safe automatic action (proposed)
+
+- **Locally threatened** (that player's own danger evaluation is true): **hold position**.
+  - Spend the round's moves waiting: no movement, no attack.
+  - CDDA's passive defences (dodge, block) work as usual.
+  - Bleeding and effects continue (action time).
+  - The default is deliberately not "attack": an automatic attack could hit a neutral creature or an NPC and change faction relations without the player's consent.
+- **Not threatened, activity running:** continue the activity.
+- **Not threatened, idle:** wait (end the round).
+- **Driving:** keep the current controls: same speed and steering, as vanilla does when the driver waits. ⚠ For decision: alternatively brake or stop.
+
+### 9.3 Timeout defaults (proposed)
+
+| Setting | Default | Range | Reason |
+|---|---|---|---|
+| Round submission timeout (active player) | **30 real seconds** | 5–300 s | time to think in a tactical fight; most rounds resolve as soon as the last player submits |
+| After **2 consecutive** timeouts the player is marked **inactive**: timeout shortened to | **5 s** | 0–30 s | keeps an away-from-keyboard player from costing 30 s every round; any submission clears the mark |
+| Disconnected | **0 s** | fixed | Q12 #6 |
+| Host's own avatar | same as any player | — | the host is a player (Q12 #3: no avatar special case) |
+
+### 9.4 Edge cases (proposed handling)
+
+1. **Manual entry while already in combat:** no-op (Q12 #4).
+2. **Manual exit request while any player is threatened:** rejected. The requester is told who is still in danger, without revealing information that player could not see.
+3. **Threat flickers in and out:** the exit needs the reactivation condition (item 4), so combat does not end and restart every few rounds.
+4. ⚠ **Reactivation condition vs defaults** (verified, `options.cpp`):
+   - `AUTOSAFEMODE` is **off** by default; `AUTOSAFEMODETURNS` defaults to 50 (range 1–600).
+   - Q12 #5 needs "the relevant Safe Mode reactivation conditions" for exit, but by default a player has **no** auto-reactivation, so the exit condition would never be met.
+   - **Proposed:** for combat exit, use each player's `AUTOSAFEMODETURNS` (default 50 rounds) regardless of the `AUTOSAFEMODE` toggle. Exit when **every** player has had no active threat for their own number of rounds. The count is in **action** turns, not world time (`05` §2).
+5. ⚠ **Manually entered combat without any hostile:**
+   - The exit rule (no threat for N rounds) would end it automatically after 50 rounds, even while players are still stalking the neutral animal of the owner's example.
+   - **Proposed:** a manually entered combat also stays active while any player has attacked or been attacked within the last N rounds, or until a manual exit request is granted.
+6. ⚠ **A player with Safe Mode switched off** (`SAFE_MODE_OFF`):
+   - Per Q12 #3 their own settings apply, so their threats **do not trigger** combat (others' still do).
+   - They are still pulled in when someone else triggers it.
+   - **Confirm** that this per-player opt-out is intended.
+7. ⚠ **Driving:**
+   - `SAFEMODEVEH` defaults to **false**, so a driving player's threats do not trigger combat by default (vanilla setting, applied per player under Q12 #3).
+   - The driver still takes part when someone else triggers it (Q12 #9).
+   - **Confirm** the default.
+8. **Combat triggers during shared fast-forward:** fast-forward stops (the shared danger evaluation), consents reset (P1-6), and combat starts at the next turn boundary.
+9. **Combat triggers mid-action** (a reload in moves debt): the transition happens at a turn boundary; debt and the banked-move cap carry over (P1-1 rules).
+10. **A player joins during combat:** enters the combat state and gets moves from the next round.
+11. **Disconnect mid-round:** that player's round is auto-resolved immediately. **Reconnect:** they resume in combat at the next round.
+12. **Everyone inactive:**
+    - Rounds advance at the inactive-timeout pace, so world time advances 4.8 s per round regardless of the real time spent.
+    - The world never freezes, and the session never blocks.
+13. **The player who entered manually disconnects:** combat continues until the exit conditions are met.
+14. **A sleeping player near a threat:** CDDA's wake-up rules (noise, damage) decide. Asleep, the character is not asked for input.
+15. **Host avatar:** subject to the same per-player evaluation, timeout and automatic action as everyone else.
+
+### 9.5 Bleeding and survival interruptions (Q12 #7)
+
+- The danger evaluation (hostile threats) and the **survival interruptions** (bleeding, other harmful action-paced effects, hunger or thirst crises, etc.) are **separate checks**.
+- **Both** stop or refuse shared fast-forward.
+- **Only the danger evaluation** starts combat mode.
+- This replaces the earlier proposal in `05` §5 item 11, which put bleeding inside the danger predicate.
+- The list of survival interruptions is still proposed (for example: active bleed, the existing CDDA activity-interruption causes).
+
+## 10. Review against earlier decisions: what is kept, extended or superseded
+
+| Earlier decision | What it guaranteed | Status under Q11/Q12 | Exact change |
+|---|---|---|---|
+| **Q1** (`02` §G): solo long activities at 1:1 world pace; "nobody else is forced to wait"; no personal activity multipliers | others' long activities never block or slow a player | **Partly superseded** | During combat mode, **every** player's pacing becomes the shared round pace, including players far away. Their activities **continue automatically** (Q12 #12), so nobody waits *on them*, but they no longer progress in real time: one resolved round credits 4.8 world seconds (Q12 #1), however long the round took. **Kept:** no personal multipliers; nobody is forced to wait for another player's activity in exploration mode. |
+| **Q2:** unanimous consent for shared fast-forward; a solo player may fast-forward freely | — | **Kept**; fast-forward unavailable in combat mode | Shared fast-forward stops when combat starts (shared danger evaluation, Q12 #7). |
+| **Q3:** a disconnect stops fast-forward and resets consent; the character stays simulated; configurable grace period; no teleport | — | **Kept; extended** | In combat mode the host auto-resolves the disconnected player's rounds with the safe automatic action, without waiting (Q12 #6). |
+| **Q4** guardrail and P1-8: long-term independent player locations; the group-centred bubble only for prototypes | players can be far apart in separate active areas | **Kept for space; superseded for time** | Players may still be in separate areas, but **all areas advance on one timeline**, and combat anywhere puts every area into the shared round pace. There are no per-area or per-bubble time streams (Q11 principle 5, Q12 #2). P1-8 must assume this. |
+| **Q7:** world time separate from action pace; player movement and combat "real time at a playable pace" | action pacing follows real time | **Kept in exploration mode; superseded in combat mode** | In combat mode, action pacing follows **resolved rounds**, not real time (Q12 #1/#8). The separation of action time and world time is unchanged: 1 round = 1 action second = `S_w` world seconds. |
+| **Q8:** 5 h/day primary target, 24 h optional | — | **Kept** | `S_w` per round = 4.8 or 1. |
+| **Q9:** 5 h default; long activities and sleep get world-time progress; fast-forward never speeds up action pacing; principles | — | **Kept; extended** | Activities continue through combat rounds with world-time credit per round (Q12 #12). |
+| **Q10:** classification; #13 fast-forward world-only with sleep still dangerous | — | **Kept; refined** | The danger evaluation is shared by combat entry and the fast-forward stop. **Bleeding is a separate survival interruption** (Q12 #7), replacing the proposal in `05` §5 item 11. |
+| Phase 0 §5 and `01`: no lockstep; lockstep incompatible with real time | no turn barrier | **Superseded in combat mode only** (recorded at Q11, `02` §K) | A host-side turn barrier with timeouts. Exploration stays real-time. |
+| P1-6: one danger predicate for fast-forward | — | **Extended** | The same evaluation, now per player, also triggers combat. |
+| P1-2: per-tick creature experiment (off) | — | **Kept off** | Option A needs per-turn creature processing (the P1-2 recommendation). |
+| Safe Mode as a single-player, avatar-only prompt | — | **Superseded for co-op** | Per-player, host-evaluated conditions (Q12 #3). Blocking prompts become non-blocking notices (P1-3). |
+

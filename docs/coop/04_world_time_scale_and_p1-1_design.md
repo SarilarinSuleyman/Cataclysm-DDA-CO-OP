@@ -427,9 +427,10 @@ The first proposed table (2026-11-29, before Q10) is replaced by §6.3 B above. 
 
 - In **exploration mode**, everything in §6.3 B applies unchanged.
 - In **shared turn-based combat mode**, action time advances **one action second per resolved round**, not per real second.
-  - World time keeps advancing with the resolved rounds. The proposal is `S_w` world seconds per round (Q10-consistent); this is open (`06` §5 item 1).
+  - World time keeps advancing with the resolved rounds: **`S_w` world seconds per resolved round, approved by Q12 #1** (4.8 at 5 h/day, 1 at 24 h/day). *(Was open at Q11.)*
   - World-paced systems do not freeze during combat.
   - Fast-forward is unavailable.
 - **Scheduler:** in combat mode, the P1-1 clock releases ticks at the **turn barrier** instead of by real time. Leaving combat re-anchors the clock (as after a pause).
 - The action-clock counters required by `05` §2 count **resolved action turns** in both modes, so fuses, bleeding and cooldowns keep their per-action-turn meaning in combat mode.
-
+- **Q7 in combat mode (Q12, `06` §10):** Q7's "player movement and combat in real time at a playable pace" applies to **exploration mode**. In combat mode, action pacing follows resolved rounds. The action/world separation itself is unchanged.
+- **Fast-forward stop (Q12 #7):** the shared danger evaluation (threats) and the separate survival interruptions (bleeding etc.) both stop fast-forward. This refines Q10 #13 and replaces the bleed-in-danger-predicate proposal of `05` §5 item 11.
