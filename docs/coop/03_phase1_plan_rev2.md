@@ -139,6 +139,21 @@
   - Measured at 5 h/day as the primary target, 24 h/day as the baseline, with 1, 2 and 4 players.
   - **Scheduled (Q9, 2026-11-29): after P1-3 and before networking work (P1-4).** Not started. Order: P1-3 → clock separation → P1-4.
   - Fast-forward under this step accelerates world time and long-activity progress only, never action pacing (`04` §6.6).
+  - **Inputs (Q10):** the approved classification in `04` §6.3 B and the audit in `05_clock_classification_audit.md` (+ `05a`, `05b`). Rows still marked *proposed* must be decided before they are implemented.
+  - **Work items identified by the audit** (`05` §2–4):
+    1. an action clock (saved action-turn counter) beside the world calendar
+    2. per-timer clock selection: countdown items, timed events, EOC scheduling, field decay, effect durations and ticks
+    3. a per-effect-type clock attribute (the form is an owner decision)
+    4. the interval-based `once_every()` / `effect::activated()` fix
+    5. rescaling or looping per-call random chances in world-paced systems
+    6. world-time credit per activity family, and first-aid classification by procedure type
+    7. interval forms of `update_bodytemp()`, `vehicle::idle()`, `move_hordes()` and power regeneration
+    8. world-time catch-up for unloaded fire (new behaviour; rule to be decided)
+    9. the fast-forward danger rule (`05` §5 item 11)
+  - **Acceptance (proposed):**
+    - At 24 h/day without fast-forward, results are identical to today, and the full upstream suite runs unchanged.
+    - At 5 h/day: fuse, bleed, stun and combat timings are equal in real time to the 24 h setting; hunger, rot, disease and crafting advance 4.8× per real second; no visible creature moves faster.
+    - Performance measured at 5 h/day with 1, 2 and 4 players.
 
 ## P1-2: N characters in one process, scripted (1 / 2 / 4)
 

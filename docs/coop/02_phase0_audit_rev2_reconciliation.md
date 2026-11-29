@@ -186,3 +186,21 @@ Full record and classification: `04_world_time_scale_and_p1-1_design.md` §6 (de
   - Fast-forward speeds up world time and long-activity progress, **never** action pacing.
   - Classification principles are given. The full per-system table (`04` §6.3 B) is **proposed, awaiting review**.
   - The clock separation is scheduled after P1-3 and before networking.
+- **Decision Q10 (owner, 2026-11-29; `04` §6.7):** classification decisions approved:
+  - monster wandering and NPC travel, fire and scent: action time inside active map areas; world time off-bubble and for catch-up
+  - first aid by procedure type
+  - bleeding, stun, grabs, combat effects, stamina, recoil, aim and combat pain: action time
+  - diseases and long-term healing: world time
+  - body temperature, wetness, radiation, addiction and mutation: world time
+  - player-controlled vehicles: action time; passive vehicle processes: world time
+  - fuses and tactical countdowns: action time
+  - combat spells, bionics and cooldowns: action time; power regeneration: world time
+  - hordes: world time
+  - fast-forward: world-time-only, with sleep still dangerous
+
+  The item-level audit is `05_clock_classification_audit.md` (+ `05a`, `05b`). Everything not covered stays proposed.
+- **New risk R16 (clock audit, `05` §2):**
+  - Several action-paced mechanisms (grenade fuses, timed events, EOC delays, gas and smoke decay, effect ticks) use the **calendar** today, so they would silently speed up 4.8× without an action-clock time base.
+  - `once_every()` and the effect tick checks break when world time advances in jumps.
+  - Mitigation: the clock-separation step adds an action clock and the interval-based cadence check (`05` §3), with the 24 h/day setting as an exact regression baseline.
+
