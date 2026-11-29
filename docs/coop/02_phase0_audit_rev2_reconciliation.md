@@ -268,3 +268,9 @@ Full record, review and open points: `06_combat_mode_design.md`.
   - Braking on thick ice starts skids (vanilla `thrust()`).
   - Vanilla bleeding never wakes or interrupts (it drains blood volume, not HP), so the bleed stop is a co-op addition.
   - Vanilla distraction toggles are global UI settings, and the pain distraction is avatar-only.
+- **Decision Q15 (owner, 2026-11-29; `06` §13, `04` §6.11):**
+  - Full braking for automatically resolved driver rounds, with a coast exception on thick ice or while skidding, **conditionally approved** pending prototype tests.
+  - Fast-forward stops at the first vanilla blood-loss stage and at the vanilla sleeper pain-spike threshold.
+  - The per-application effect clock is approved, to be documented and tested.
+  - Monster injuries and internal helpers stay unresolved.
+  - The manual mod-effect and EOC audits are authorised (read-only).

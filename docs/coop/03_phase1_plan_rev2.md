@@ -251,7 +251,9 @@
 - ~~**Fast-forward interruptions** (P1-6 and this step): classification in `07` §2, awaiting approval.~~
 - **Q14 (`06` §12, `07` §5–§8):**
   - Round pacing (immediate, no minimum) and manual-combat rules (never auto-exit; configurable grace for automatic combat) are decided.
-  - The driver timeout is approved in principle; the braking strength is measured (4 mph insufficient). **Full braking with a low-traction exception awaits approval**, and further tests (curves, obstacles, trailers, boats, damaged brakes, other surfaces, several seeds) belong in this prototype.
+  - The driver timeout is approved in principle; the braking strength is measured (4 mph insufficient).
+  - **Q15:** full braking with a coast exception on thick ice or while skidding is **conditionally approved**. This prototype **must** test curves, obstacles, trailers, boats, damaged brakes, other slippery surfaces and several seeds, and revise the response if anything is unsafe.
+  - **Q15:** the per-application effect clock override must be documented and tested here or in the clock step before use.
   - **Cruise control for players 2–4 is a required fix** in this step.
   - The fast-forward emergency rules are rebuilt on a vanilla basis (`07` §6); the bleed and pain thresholds are open.
 - **Clock-separation step inputs added by Q14:**

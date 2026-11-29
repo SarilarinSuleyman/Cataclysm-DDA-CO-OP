@@ -401,3 +401,21 @@
 4. **Round pacing (approved):**
    - A round resolves **immediately** once all required submissions and simulation processing are complete.
    - There is **no artificial minimum round duration**. The submission timeout is only a fallback for players who have not submitted; it never slows a round where everyone has finished. *(Resolves §11.1's open point: vanilla behaviour kept.)*
+
+## 13. Decision Q15 (owner, 2026-11-29)
+
+1. **Driver timeout: full braking, conditionally approved.**
+   - When a driver's combat round is resolved automatically: full braking (cruise target 0).
+   - On thick ice or while already skidding: **coast** instead of braking.
+   - An explicit "wait" keeps vanilla behaviour.
+   - **Not final vehicle behaviour.** The combat-mode prototype must test curves, obstacles, trailers, boats, damaged brakes, other slippery surfaces and several random seeds.
+   - If testing shows unsafe behaviour, the automatic response is revised; full braking is not applied blindly.
+   - Cruise control for players 2–4 remains **required**.
+2. **Bleeding:** shared fast-forward stops when any player reaches the **first vanilla blood-loss stage** (`hypovolemia` stage 1: `blood` vitamin ≤ −5,000). A minor active bleed before that threshold does **not** interrupt. Bleeding is a fast-forward emergency only, never a combat-mode threat.
+3. **Pain:** the vanilla **sleeper wake-up pain-spike threshold** is used (increase ≥ 3–5 with sleep traits, `character_health.cpp:290–305`), not the activity threshold. An increase of 2 alone does **not** stop shared fast-forward. The evaluation is per player; one player's vanilla UI interruption preferences never suppress a shared emergency.
+4. **Mixed effects:** **approved.** Effects have a default clock, with a per-application override when the application has different timing semantics. No duplicate effect types just for clocks. The override mechanism is to be **documented and tested before implementation**.
+5. **Monster injuries (12) and internal helpers (8):** stay **unresolved**. Their callers and actual gameplay behaviour are to be reviewed before clocks are assigned, not inferred from duration or name.
+6. **Audit work authorised (read-only):**
+   - first, manual review of the Magiclysm, MindOverMatter and Xedra Evolved mod effects, in that order
+   - then EOCs, by purpose and behaviour
+   - Status levels are preserved, unreviewed entries keep the provisional action default, and evidence and reasoning are recorded per entry. No code, data or mod changes; no implementation.

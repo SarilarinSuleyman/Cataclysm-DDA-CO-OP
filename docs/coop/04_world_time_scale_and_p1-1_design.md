@@ -473,3 +473,13 @@ The first proposed table (2026-11-29, before Q10) is replaced by §6.3 B above. 
   - automatically pre-classified provisional entry
   - unresolved
   - Automatically generated classifications are never treated as reviewed decisions.
+
+### 6.11 Decision Q15 (owner, 2026-11-29)
+
+- Fast-forward emergencies:
+  - **first vanilla blood-loss stage** (`hypovolemia` stage 1); a minor bleed below it does not interrupt
+  - the **sleeper wake-up pain-spike threshold** (a pain increase of 2 alone does not)
+  - per-player evaluation; UI preferences never suppress emergencies
+- **Per-application clock override:** approved, to be documented and tested before implementation (`07` §7.2).
+- **Monster injuries and internal helpers:** unresolved pending a caller review.
+- The read-only manual audits of mod effects (Magiclysm → MindOverMatter → Xedra Evolved) and EOCs (by purpose) are authorised. Results: `07c_mod_effect_review.md`, `07d_eoc_review.md`.
