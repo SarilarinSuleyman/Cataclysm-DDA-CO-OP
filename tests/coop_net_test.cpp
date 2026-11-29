@@ -496,8 +496,6 @@ TEST_CASE( "coop_p14_ui_request_reaches_only_its_player", "[coop_p14]" )
     CHECK( host.get_stats().ui_answers == 1 );
 }
 
-#if !defined(_WIN32)
-
 namespace
 {
 
@@ -597,6 +595,9 @@ TEST_CASE( "coop_p14_real_tcp_connection_four_players", "[coop_p14]" )
     }
 }
 
+// fork() is POSIX only; on Windows the thread test above covers TCP, and
+// separate game processes were tested by hand.
+#if !defined(_WIN32)
 TEST_CASE( "coop_p14_client_in_a_separate_process", "[coop_p14]" )
 {
     net_fixture fx;

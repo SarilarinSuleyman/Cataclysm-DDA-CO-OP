@@ -975,9 +975,6 @@ TEST_CASE( "coop_p15_state_is_private_and_sent_only_when_changed", "[coop_p15]" 
 
 TEST_CASE( "coop_p15_tcp_gameplay_round_trip", "[coop_p15]" )
 {
-#if defined(_WIN32)
-    SKIP( "TCP backend is POSIX only" );
-#else
     play_fixture fx;
     fx.offsets = { { 10, 0 }, { -10, 0 }, { 0, 10 } };
     tcp_host_transport tr;
@@ -1024,7 +1021,6 @@ TEST_CASE( "coop_p15_tcp_gameplay_round_trip", "[coop_p15]" )
     REQUIRE_FALSE( c.results.empty() );
     CHECK( c.results.back().reason == result_reason::target_killed );
     c.leave();
-#endif
 }
 
 // ---------------------------------------------------------------------------

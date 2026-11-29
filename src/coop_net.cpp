@@ -1,15 +1,34 @@
 #include "coop_net.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cstring>
+#include <mutex>
 #include <utility>
 
-#if !defined(_WIN32)
+// Sockets: one implementation for both platforms behind a small layer
+// (socket handle, last error, non-blocking mode, close). Windows uses
+// Winsock 2 (ws2_32); everything else uses POSIX sockets.
+#if defined(_WIN32)
+#if !defined(WIN32_LEAN_AND_MEAN)
+#define WIN32_LEAN_AND_MEAN
+#endif
+#if !defined(NOMINMAX)
+#define NOMINMAX
+#endif
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#if defined(_MSC_VER)
+#pragma comment(lib, "Ws2_32.lib")
+#endif
+#else
 #include <arpa/inet.h>
 #include <cerrno>
 #include <fcntl.h>
+#include <netdb.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
+#include <sys/select.h>
 #include <sys/socket.h>
 #include <unistd.h>
 #endif
@@ -164,10 +183,91 @@ transport &loopback_hub::client( size_t index )
 // TCP backend
 // ===========================================================================
 
-#if !defined(_WIN32)
 
 namespace
 {
+
+#if defined(_WIN32)
+using socket_handle = SOCKET;
+const socket_handle no_socket = INVALID_SOCKET;
+using io_size = int;
+
+int last_error()
+{
+    return WSAGetLastError();
+}
+
+bool would_block( int e )
+{
+    return e == WSAEWOULDBLOCK || e == WSAEINTR;
+}
+
+bool connect_in_progress( int e )
+{
+    return e == WSAEWOULDBLOCK || e == WSAEINPROGRESS;
+}
+
+void close_socket( socket_handle fd )
+{
+    ::closesocket( fd );
+}
+
+void set_blocking_mode( socket_handle fd, bool nonblocking )
+{
+    u_long mode = nonblocking ? 1 : 0;
+    ::ioctlsocket( fd, FIONBIO, &mode );
+}
+
+// Winsock must be started before any socket call and stopped after the last
+// one: every transport holds a reference for its lifetime.
+class socket_library
+{
+    public:
+        socket_library() {
+            std::lock_guard<std::mutex> lock( mutex() );
+            if( users()++ == 0 ) {
+                WSADATA data;
+                ok() = WSAStartup( MAKEWORD( 2, 2 ), &data ) == 0;
+            }
+        }
+        ~socket_library() {
+            std::lock_guard<std::mutex> lock( mutex() );
+            if( --users() == 0 && ok() ) {
+                WSACleanup();
+                ok() = false;
+            }
+        }
+        socket_library( const socket_library & ) = delete;
+        socket_library &operator=( const socket_library & ) = delete;
+        bool ready() const {
+            return ok();
+        }
+    private:
+        static std::mutex &mutex() {
+            static std::mutex m;
+            return m;
+        }
+        static int &users() {
+            static int n = 0;
+            return n;
+        }
+        static bool &ok() {
+            static bool b = false;
+            return b;
+        }
+};
+
+// Windows sends no SIGPIPE; there is no send flag for it.
+constexpr int send_flags = 0;
+#else
+using socket_handle = int;
+const socket_handle no_socket = -1;
+using io_size = size_t;
+
+int last_error()
+{
+    return errno;
+}
 
 bool would_block( int e )
 {
@@ -179,16 +279,50 @@ bool would_block( int e )
     return e == EAGAIN || e == EINTR;
 }
 
-void set_nonblocking( int fd )
+bool connect_in_progress( int e )
+{
+    return e == EINPROGRESS || e == EINTR;
+}
+
+void close_socket( socket_handle fd )
+{
+    ::close( fd );
+}
+
+void set_blocking_mode( socket_handle fd, bool nonblocking )
 {
     const int flags = fcntl( fd, F_GETFL, 0 );
-    fcntl( fd, F_SETFL, flags | O_NONBLOCK );
+    fcntl( fd, F_SETFL, nonblocking ? ( flags | O_NONBLOCK ) : ( flags & ~O_NONBLOCK ) );
+}
+
+class socket_library
+{
+    public:
+        bool ready() const {
+            return true;
+        }
+};
+
+// A peer that closed must not kill the game with SIGPIPE.
+#if defined(MSG_NOSIGNAL)
+constexpr int send_flags = MSG_NOSIGNAL;
+#else
+constexpr int send_flags = 0;
+#endif
+#endif
+
+void set_nonblocking( socket_handle fd )
+{
+    set_blocking_mode( fd, true );
     int one = 1;
-    setsockopt( fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof( one ) );
+    setsockopt( fd, IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<const char *>( &one ), sizeof( one ) );
+#if defined(SO_NOSIGPIPE)
+    setsockopt( fd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof( one ) );
+#endif
 }
 
 struct tcp_stream {
-    int fd = -1;
+    socket_handle fd = no_socket;
     bool open = false;
     bytes in;
     bytes out;
@@ -206,10 +340,11 @@ struct tcp_stream {
     // Returns false when the connection failed.
     bool flush() {
         while( open && !out.empty() ) {
-            const ssize_t w = ::send( fd, out.data(), out.size(), MSG_NOSIGNAL );
+            const io_size chunk = static_cast<io_size>( std::min<size_t>( out.size(), 1 << 20 ) );
+            const auto w = ::send( fd, reinterpret_cast<const char *>( out.data() ), chunk, send_flags );
             if( w > 0 ) {
                 out.erase( out.begin(), out.begin() + w );
-            } else if( w < 0 && would_block( errno ) ) {
+            } else if( w < 0 && would_block( last_error() ) ) {
                 return true;
             } else {
                 return false;
@@ -223,12 +358,13 @@ struct tcp_stream {
     bool read_frames( std::vector<bytes> &frames ) {
         uint8_t buf[4096];
         while( open ) {
-            const ssize_t r = ::recv( fd, buf, sizeof( buf ), 0 );
+            const auto r = ::recv( fd, reinterpret_cast<char *>( buf ), static_cast<io_size>( sizeof( buf ) ),
+                                   0 );
             if( r > 0 ) {
                 in.insert( in.end(), buf, buf + r );
             } else if( r == 0 ) {
                 return false;
-            } else if( would_block( errno ) ) {
+            } else if( would_block( last_error() ) ) {
                 break;
             } else {
                 return false;
@@ -254,20 +390,73 @@ struct tcp_stream {
     }
 
     void close_fd() {
-        if( fd >= 0 ) {
-            ::close( fd );
+        if( fd != no_socket ) {
+            close_socket( fd );
         }
-        fd = -1;
+        fd = no_socket;
         open = false;
     }
 };
+
+// IPv4 address for a dotted address or a host name ("localhost", a LAN
+// name). Returns false when it cannot be resolved.
+bool resolve_ipv4( const std::string &host, in_addr &out )
+{
+    if( inet_pton( AF_INET, host.c_str(), &out ) == 1 ) {
+        return true;
+    }
+    addrinfo hints{};
+    hints.ai_family = AF_INET;
+    hints.ai_socktype = SOCK_STREAM;
+    addrinfo *found = nullptr;
+    if( getaddrinfo( host.c_str(), nullptr, &hints, &found ) != 0 || found == nullptr ) {
+        return false;
+    }
+    out = reinterpret_cast<const sockaddr_in *>( found->ai_addr )->sin_addr;
+    freeaddrinfo( found );
+    return true;
+}
+
+// Connects with a time limit, so an unreachable LAN address does not freeze
+// the game for the operating system's long default.
+bool connect_with_timeout( socket_handle fd, const sockaddr_in &addr, int timeout_ms )
+{
+    set_blocking_mode( fd, true );
+    if( ::connect( fd, reinterpret_cast<const sockaddr *>( &addr ), sizeof( addr ) ) == 0 ) {
+        return true;
+    }
+    if( !connect_in_progress( last_error() ) ) {
+        return false;
+    }
+    fd_set writable;
+    fd_set failed;
+    FD_ZERO( &writable );
+    FD_ZERO( &failed );
+    FD_SET( fd, &writable );
+    FD_SET( fd, &failed );
+    timeval tv{};
+    tv.tv_sec = timeout_ms / 1000;
+    tv.tv_usec = ( timeout_ms % 1000 ) * 1000;
+    // The first argument is ignored by Winsock.
+    const int n = ::select( static_cast<int>( fd + 1 ), nullptr, &writable, &failed, &tv );
+    if( n <= 0 || FD_ISSET( fd, &failed ) ) {
+        return false;
+    }
+    int err = 0;
+    socklen_t len = sizeof( err );
+    if( getsockopt( fd, SOL_SOCKET, SO_ERROR, reinterpret_cast<char *>( &err ), &len ) != 0 ) {
+        return false;
+    }
+    return err == 0;
+}
 
 } // namespace
 
 class tcp_host_transport::impl
 {
     public:
-        int listen_fd = -1;
+        socket_library library;
+        socket_handle listen_fd = no_socket;
         uint16_t port = 0;
         peer_id next_peer = 1;
         std::map<peer_id, tcp_stream> peers;
@@ -277,23 +466,29 @@ tcp_host_transport::tcp_host_transport( uint16_t port, const std::string &bind_a
     : p( std::make_unique<impl>() )
 {
     in_addr bind_to{};
-    if( inet_pton( AF_INET, bind_address.c_str(), &bind_to ) != 1 ) {
+    if( !p->library.ready() || inet_pton( AF_INET, bind_address.c_str(), &bind_to ) != 1 ) {
         return;
     }
     p->listen_fd = ::socket( AF_INET, SOCK_STREAM, 0 );
-    if( p->listen_fd < 0 ) {
+    if( p->listen_fd == no_socket ) {
         return;
     }
     int one = 1;
+#if defined(_WIN32)
+    // On Windows SO_REUSEADDR would let another process take the port.
+    setsockopt( p->listen_fd, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, reinterpret_cast<const char *>( &one ),
+                sizeof( one ) );
+#else
     setsockopt( p->listen_fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof( one ) );
-    sockaddr_in addr{};
+#endif
+    sockaddr_in addr {};
     addr.sin_family = AF_INET;
     addr.sin_addr = bind_to;
     addr.sin_port = htons( port );
     if( ::bind( p->listen_fd, reinterpret_cast<sockaddr *>( &addr ), sizeof( addr ) ) != 0 ||
         ::listen( p->listen_fd, 8 ) != 0 ) {
-        ::close( p->listen_fd );
-        p->listen_fd = -1;
+        close_socket( p->listen_fd );
+        p->listen_fd = no_socket;
         return;
     }
     socklen_t len = sizeof( addr );
@@ -307,14 +502,14 @@ tcp_host_transport::~tcp_host_transport()
     for( auto &entry : p->peers ) {
         entry.second.close_fd();
     }
-    if( p->listen_fd >= 0 ) {
-        ::close( p->listen_fd );
+    if( p->listen_fd != no_socket ) {
+        close_socket( p->listen_fd );
     }
 }
 
 bool tcp_host_transport::listening() const
 {
-    return p->listen_fd >= 0;
+    return p->listen_fd != no_socket;
 }
 
 uint16_t tcp_host_transport::port() const
@@ -340,10 +535,10 @@ bool tcp_host_transport::send( peer_id peer, const bytes &frame )
 std::vector<transport_event> tcp_host_transport::poll()
 {
     std::vector<transport_event> out;
-    if( p->listen_fd >= 0 ) {
+    if( p->listen_fd != no_socket ) {
         for( ;; ) {
-            const int fd = ::accept( p->listen_fd, nullptr, nullptr );
-            if( fd < 0 ) {
+            const socket_handle fd = ::accept( p->listen_fd, nullptr, nullptr );
+            if( fd == no_socket ) {
                 break;
             }
             set_nonblocking( fd );
@@ -402,6 +597,7 @@ bool tcp_host_transport::is_open( peer_id peer ) const
 class tcp_client_transport::impl
 {
     public:
+        socket_library library;
         tcp_stream s;
         bool announced = false;
 };
@@ -409,16 +605,18 @@ class tcp_client_transport::impl
 tcp_client_transport::tcp_client_transport( const std::string &host, uint16_t port )
     : p( std::make_unique<impl>() )
 {
-    const int fd = ::socket( AF_INET, SOCK_STREAM, 0 );
-    if( fd < 0 ) {
-        return;
-    }
     sockaddr_in addr{};
     addr.sin_family = AF_INET;
     addr.sin_port = htons( port );
-    if( inet_pton( AF_INET, host.c_str(), &addr.sin_addr ) != 1 ||
-        ::connect( fd, reinterpret_cast<sockaddr *>( &addr ), sizeof( addr ) ) != 0 ) {
-        ::close( fd );
+    if( !p->library.ready() || !resolve_ipv4( host, addr.sin_addr ) ) {
+        return;
+    }
+    const socket_handle fd = ::socket( AF_INET, SOCK_STREAM, 0 );
+    if( fd == no_socket ) {
+        return;
+    }
+    if( !connect_with_timeout( fd, addr, 5000 ) ) {
+        close_socket( fd );
         return;
     }
     set_nonblocking( fd );
@@ -492,56 +690,6 @@ bool tcp_client_transport::is_open( peer_id ) const
     return p->s.open;
 }
 
-#else // _WIN32: not implemented in the prototype
-
-class tcp_host_transport::impl {};
-tcp_host_transport::tcp_host_transport( uint16_t,
-                                        const std::string & ) : p( std::make_unique<impl>() ) {}
-tcp_host_transport::~tcp_host_transport() = default;
-bool tcp_host_transport::listening() const
-{
-    return false;
-}
-uint16_t tcp_host_transport::port() const
-{
-    return 0;
-}
-bool tcp_host_transport::send( peer_id, const bytes & )
-{
-    return false;
-}
-std::vector<transport_event> tcp_host_transport::poll()
-{
-    return {};
-}
-void tcp_host_transport::disconnect( peer_id ) {}
-bool tcp_host_transport::is_open( peer_id ) const
-{
-    return false;
-}
-class tcp_client_transport::impl {};
-tcp_client_transport::tcp_client_transport( const std::string &, uint16_t ) : p(
-        std::make_unique<impl>() ) {}
-tcp_client_transport::~tcp_client_transport() = default;
-bool tcp_client_transport::connected() const
-{
-    return false;
-}
-bool tcp_client_transport::send( peer_id, const bytes & )
-{
-    return false;
-}
-std::vector<transport_event> tcp_client_transport::poll()
-{
-    return {};
-}
-void tcp_client_transport::disconnect( peer_id ) {}
-bool tcp_client_transport::is_open( peer_id ) const
-{
-    return false;
-}
-
-#endif
 
 // ===========================================================================
 // Protocol encoding
