@@ -1,0 +1,919 @@
+#include "coop_net.h"
+
+#include <algorithm>
+#include <cstring>
+#include <utility>
+
+#if !defined(_WIN32)
+#include <arpa/inet.h>
+#include <cerrno>
+#include <fcntl.h>
+#include <netinet/in.h>
+#include <netinet/tcp.h>
+#include <sys/socket.h>
+#include <unistd.h>
+#endif
+
+namespace coop_net
+{
+
+// ===========================================================================
+// Loopback backend
+// ===========================================================================
+
+namespace
+{
+
+class loopback_endpoint : public transport
+{
+    public:
+        std::deque<transport_event> inbox;
+        // For a client endpoint: hub and own peer id. For the host: hub only.
+        loopback_hub *hub = nullptr;
+        bool is_host = false;
+        peer_id self = 0;
+        bool closed = false;
+        std::map<peer_id, bool> open_peers;   // host side
+        loopback_endpoint *host_ep = nullptr; // client side
+        std::map<peer_id, loopback_endpoint *> clients; // host side
+
+        bool send( peer_id peer, const bytes &frame ) override {
+            if( frame.size() > max_frame_size ) {
+                return false;
+            }
+            loopback_endpoint *to = nullptr;
+            peer_id from = 0;
+            if( is_host ) {
+                auto it = clients.find( peer );
+                if( it == clients.end() || !open_peers[peer] ) {
+                    return false;
+                }
+                to = it->second;
+            } else {
+                if( closed || host_ep == nullptr ) {
+                    return false;
+                }
+                to = host_ep;
+                from = self;
+            }
+            transport_event e;
+            e.kind = transport_event_kind::message;
+            e.peer = from;
+            e.data = frame;
+            to->inbox.push_back( std::move( e ) );
+            counts.frames_sent++;
+            counts.bytes_sent += frame.size();
+            return true;
+        }
+
+        std::vector<transport_event> poll() override {
+            std::vector<transport_event> out( inbox.begin(), inbox.end() );
+            inbox.clear();
+            for( const transport_event &e : out ) {
+                if( e.kind == transport_event_kind::message ) {
+                    counts.frames_received++;
+                    counts.bytes_received += e.data.size();
+                }
+            }
+            return out;
+        }
+
+        void disconnect( peer_id peer ) override {
+            transport_event e;
+            e.kind = transport_event_kind::disconnected;
+            if( is_host ) {
+                auto it = clients.find( peer );
+                if( it == clients.end() || !open_peers[peer] ) {
+                    return;
+                }
+                open_peers[peer] = false;
+                it->second->closed = true;
+                e.peer = 0;
+                it->second->inbox.push_back( e );
+            } else {
+                if( closed ) {
+                    return;
+                }
+                closed = true;
+                host_ep->open_peers[self] = false;
+                e.peer = self;
+                host_ep->inbox.push_back( e );
+            }
+        }
+
+        bool is_open( peer_id peer ) const override {
+            if( is_host ) {
+                auto it = open_peers.find( peer );
+                return it != open_peers.end() && it->second;
+            }
+            return !closed;
+        }
+};
+
+} // namespace
+
+class loopback_hub::impl
+{
+    public:
+        loopback_endpoint host_ep;
+        std::vector<std::unique_ptr<loopback_endpoint>> clients;
+};
+
+loopback_hub::loopback_hub() : p( std::make_unique<impl>() )
+{
+    p->host_ep.is_host = true;
+    p->host_ep.hub = this;
+}
+
+loopback_hub::~loopback_hub() = default;
+
+transport &loopback_hub::host()
+{
+    return p->host_ep;
+}
+
+transport &loopback_hub::connect_client()
+{
+    auto c = std::make_unique<loopback_endpoint>();
+    c->hub = this;
+    c->self = static_cast<peer_id>( p->clients.size() + 1 );
+    c->host_ep = &p->host_ep;
+    p->host_ep.clients[c->self] = c.get();
+    p->host_ep.open_peers[c->self] = true;
+    transport_event e;
+    e.kind = transport_event_kind::connected;
+    e.peer = c->self;
+    p->host_ep.inbox.push_back( e );
+    e.peer = 0;
+    c->inbox.push_back( e );
+    p->clients.push_back( std::move( c ) );
+    return *p->clients.back();
+}
+
+size_t loopback_hub::client_count() const
+{
+    return p->clients.size();
+}
+
+transport &loopback_hub::client( size_t index )
+{
+    return *p->clients.at( index );
+}
+
+// ===========================================================================
+// TCP backend
+// ===========================================================================
+
+#if !defined(_WIN32)
+
+namespace
+{
+
+bool would_block( int e )
+{
+#if EAGAIN != EWOULDBLOCK
+    if( e == EWOULDBLOCK ) {
+        return true;
+    }
+#endif
+    return e == EAGAIN || e == EINTR;
+}
+
+void set_nonblocking( int fd )
+{
+    const int flags = fcntl( fd, F_GETFL, 0 );
+    fcntl( fd, F_SETFL, flags | O_NONBLOCK );
+    int one = 1;
+    setsockopt( fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof( one ) );
+}
+
+struct tcp_stream {
+    int fd = -1;
+    bool open = false;
+    bytes in;
+    bytes out;
+
+    // Appends a length-prefixed frame to the output buffer.
+    void queue( const bytes &frame ) {
+        const uint32_t n = static_cast<uint32_t>( frame.size() );
+        out.push_back( static_cast<uint8_t>( n >> 24 ) );
+        out.push_back( static_cast<uint8_t>( n >> 16 ) );
+        out.push_back( static_cast<uint8_t>( n >> 8 ) );
+        out.push_back( static_cast<uint8_t>( n ) );
+        out.insert( out.end(), frame.begin(), frame.end() );
+    }
+
+    // Returns false when the connection failed.
+    bool flush() {
+        while( open && !out.empty() ) {
+            const ssize_t w = ::send( fd, out.data(), out.size(), MSG_NOSIGNAL );
+            if( w > 0 ) {
+                out.erase( out.begin(), out.begin() + w );
+            } else if( w < 0 && would_block( errno ) ) {
+                return true;
+            } else {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    // Reads what is available and extracts complete frames. Returns false
+    // when the connection closed or a frame is oversized (malformed).
+    bool read_frames( std::vector<bytes> &frames ) {
+        uint8_t buf[4096];
+        while( open ) {
+            const ssize_t r = ::recv( fd, buf, sizeof( buf ), 0 );
+            if( r > 0 ) {
+                in.insert( in.end(), buf, buf + r );
+            } else if( r == 0 ) {
+                return false;
+            } else if( would_block( errno ) ) {
+                break;
+            } else {
+                return false;
+            }
+        }
+        size_t pos = 0;
+        while( in.size() - pos >= 4 ) {
+            const uint32_t n = ( static_cast<uint32_t>( in[pos] ) << 24 ) |
+                               ( static_cast<uint32_t>( in[pos + 1] ) << 16 ) |
+                               ( static_cast<uint32_t>( in[pos + 2] ) << 8 ) |
+                               static_cast<uint32_t>( in[pos + 3] );
+            if( n > max_frame_size ) {
+                return false;
+            }
+            if( in.size() - pos - 4 < n ) {
+                break;
+            }
+            frames.emplace_back( in.begin() + pos + 4, in.begin() + pos + 4 + n );
+            pos += 4 + n;
+        }
+        in.erase( in.begin(), in.begin() + pos );
+        return true;
+    }
+
+    void close_fd() {
+        if( fd >= 0 ) {
+            ::close( fd );
+        }
+        fd = -1;
+        open = false;
+    }
+};
+
+} // namespace
+
+class tcp_host_transport::impl
+{
+    public:
+        int listen_fd = -1;
+        uint16_t port = 0;
+        peer_id next_peer = 1;
+        std::map<peer_id, tcp_stream> peers;
+};
+
+tcp_host_transport::tcp_host_transport( uint16_t port ) : p( std::make_unique<impl>() )
+{
+    p->listen_fd = ::socket( AF_INET, SOCK_STREAM, 0 );
+    if( p->listen_fd < 0 ) {
+        return;
+    }
+    int one = 1;
+    setsockopt( p->listen_fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof( one ) );
+    sockaddr_in addr{};
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = htonl( INADDR_LOOPBACK );
+    addr.sin_port = htons( port );
+    if( ::bind( p->listen_fd, reinterpret_cast<sockaddr *>( &addr ), sizeof( addr ) ) != 0 ||
+        ::listen( p->listen_fd, 8 ) != 0 ) {
+        ::close( p->listen_fd );
+        p->listen_fd = -1;
+        return;
+    }
+    socklen_t len = sizeof( addr );
+    getsockname( p->listen_fd, reinterpret_cast<sockaddr *>( &addr ), &len );
+    p->port = ntohs( addr.sin_port );
+    set_nonblocking( p->listen_fd );
+}
+
+tcp_host_transport::~tcp_host_transport()
+{
+    for( auto &entry : p->peers ) {
+        entry.second.close_fd();
+    }
+    if( p->listen_fd >= 0 ) {
+        ::close( p->listen_fd );
+    }
+}
+
+bool tcp_host_transport::listening() const
+{
+    return p->listen_fd >= 0;
+}
+
+uint16_t tcp_host_transport::port() const
+{
+    return p->port;
+}
+
+bool tcp_host_transport::send( peer_id peer, const bytes &frame )
+{
+    auto it = p->peers.find( peer );
+    if( it == p->peers.end() || !it->second.open || frame.size() > max_frame_size ) {
+        return false;
+    }
+    it->second.queue( frame );
+    counts.frames_sent++;
+    counts.bytes_sent += frame.size() + 4;
+    if( !it->second.flush() ) {
+        it->second.close_fd();
+    }
+    return true;
+}
+
+std::vector<transport_event> tcp_host_transport::poll()
+{
+    std::vector<transport_event> out;
+    if( p->listen_fd >= 0 ) {
+        for( ;; ) {
+            const int fd = ::accept( p->listen_fd, nullptr, nullptr );
+            if( fd < 0 ) {
+                break;
+            }
+            set_nonblocking( fd );
+            tcp_stream s;
+            s.fd = fd;
+            s.open = true;
+            const peer_id id = p->next_peer++;
+            p->peers[id] = std::move( s );
+            transport_event e;
+            e.kind = transport_event_kind::connected;
+            e.peer = id;
+            out.push_back( e );
+        }
+    }
+    for( auto &[id, s] : p->peers ) {
+        if( !s.open ) {
+            continue;
+        }
+        std::vector<bytes> frames;
+        const bool ok = s.read_frames( frames ) && s.flush();
+        for( bytes &f : frames ) {
+            transport_event e;
+            e.kind = transport_event_kind::message;
+            e.peer = id;
+            counts.frames_received++;
+            counts.bytes_received += f.size() + 4;
+            e.data = std::move( f );
+            out.push_back( std::move( e ) );
+        }
+        if( !ok ) {
+            s.close_fd();
+            transport_event e;
+            e.kind = transport_event_kind::disconnected;
+            e.peer = id;
+            out.push_back( e );
+        }
+    }
+    return out;
+}
+
+void tcp_host_transport::disconnect( peer_id peer )
+{
+    auto it = p->peers.find( peer );
+    if( it != p->peers.end() && it->second.open ) {
+        it->second.flush();
+        it->second.close_fd();
+    }
+}
+
+bool tcp_host_transport::is_open( peer_id peer ) const
+{
+    auto it = p->peers.find( peer );
+    return it != p->peers.end() && it->second.open;
+}
+
+class tcp_client_transport::impl
+{
+    public:
+        tcp_stream s;
+        bool announced = false;
+};
+
+tcp_client_transport::tcp_client_transport( const std::string &host, uint16_t port )
+    : p( std::make_unique<impl>() )
+{
+    const int fd = ::socket( AF_INET, SOCK_STREAM, 0 );
+    if( fd < 0 ) {
+        return;
+    }
+    sockaddr_in addr{};
+    addr.sin_family = AF_INET;
+    addr.sin_port = htons( port );
+    if( inet_pton( AF_INET, host.c_str(), &addr.sin_addr ) != 1 ||
+        ::connect( fd, reinterpret_cast<sockaddr *>( &addr ), sizeof( addr ) ) != 0 ) {
+        ::close( fd );
+        return;
+    }
+    set_nonblocking( fd );
+    p->s.fd = fd;
+    p->s.open = true;
+}
+
+tcp_client_transport::~tcp_client_transport()
+{
+    p->s.close_fd();
+}
+
+bool tcp_client_transport::connected() const
+{
+    return p->s.open;
+}
+
+bool tcp_client_transport::send( peer_id, const bytes &frame )
+{
+    if( !p->s.open || frame.size() > max_frame_size ) {
+        return false;
+    }
+    p->s.queue( frame );
+    counts.frames_sent++;
+    counts.bytes_sent += frame.size() + 4;
+    if( !p->s.flush() ) {
+        p->s.close_fd();
+    }
+    return true;
+}
+
+std::vector<transport_event> tcp_client_transport::poll()
+{
+    std::vector<transport_event> out;
+    if( !p->announced && p->s.open ) {
+        p->announced = true;
+        transport_event e;
+        e.kind = transport_event_kind::connected;
+        out.push_back( e );
+    }
+    if( !p->s.open ) {
+        return out;
+    }
+    std::vector<bytes> frames;
+    const bool ok = p->s.read_frames( frames ) && p->s.flush();
+    for( bytes &f : frames ) {
+        transport_event e;
+        e.kind = transport_event_kind::message;
+        counts.frames_received++;
+        counts.bytes_received += f.size() + 4;
+        e.data = std::move( f );
+        out.push_back( std::move( e ) );
+    }
+    if( !ok ) {
+        p->s.close_fd();
+        transport_event e;
+        e.kind = transport_event_kind::disconnected;
+        out.push_back( e );
+    }
+    return out;
+}
+
+void tcp_client_transport::disconnect( peer_id )
+{
+    p->s.flush();
+    p->s.close_fd();
+}
+
+bool tcp_client_transport::is_open( peer_id ) const
+{
+    return p->s.open;
+}
+
+#else // _WIN32: not implemented in the prototype
+
+class tcp_host_transport::impl {};
+tcp_host_transport::tcp_host_transport( uint16_t ) : p( std::make_unique<impl>() ) {}
+tcp_host_transport::~tcp_host_transport() = default;
+bool tcp_host_transport::listening() const
+{
+    return false;
+}
+uint16_t tcp_host_transport::port() const
+{
+    return 0;
+}
+bool tcp_host_transport::send( peer_id, const bytes & )
+{
+    return false;
+}
+std::vector<transport_event> tcp_host_transport::poll()
+{
+    return {};
+}
+void tcp_host_transport::disconnect( peer_id ) {}
+bool tcp_host_transport::is_open( peer_id ) const
+{
+    return false;
+}
+class tcp_client_transport::impl {};
+tcp_client_transport::tcp_client_transport( const std::string &, uint16_t ) : p(
+        std::make_unique<impl>() ) {}
+tcp_client_transport::~tcp_client_transport() = default;
+bool tcp_client_transport::connected() const
+{
+    return false;
+}
+bool tcp_client_transport::send( peer_id, const bytes & )
+{
+    return false;
+}
+std::vector<transport_event> tcp_client_transport::poll()
+{
+    return {};
+}
+void tcp_client_transport::disconnect( peer_id ) {}
+bool tcp_client_transport::is_open( peer_id ) const
+{
+    return false;
+}
+
+#endif
+
+// ===========================================================================
+// Protocol encoding
+// ===========================================================================
+
+namespace
+{
+
+constexpr size_t max_string = 4096;
+constexpr size_t max_list = 64;
+
+class writer
+{
+    public:
+        explicit writer( msg_type t ) {
+            b.push_back( static_cast<uint8_t>( t ) );
+        }
+        void u8( uint8_t v ) {
+            b.push_back( v );
+        }
+        void u16( uint16_t v ) {
+            u8( static_cast<uint8_t>( v ) );
+            u8( static_cast<uint8_t>( v >> 8 ) );
+        }
+        void u32( uint32_t v ) {
+            u16( static_cast<uint16_t>( v ) );
+            u16( static_cast<uint16_t>( v >> 16 ) );
+        }
+        void u64( uint64_t v ) {
+            u32( static_cast<uint32_t>( v ) );
+            u32( static_cast<uint32_t>( v >> 32 ) );
+        }
+        void i8( int8_t v ) {
+            u8( static_cast<uint8_t>( v ) );
+        }
+        void i32( int32_t v ) {
+            u32( static_cast<uint32_t>( v ) );
+        }
+        void i64( int64_t v ) {
+            u64( static_cast<uint64_t>( v ) );
+        }
+        void boolean( bool v ) {
+            u8( v ? 1 : 0 );
+        }
+        void str( const std::string &s ) {
+            const size_t n = std::min( s.size(), max_string );
+            u16( static_cast<uint16_t>( n ) );
+            b.insert( b.end(), s.begin(), s.begin() + n );
+        }
+        bytes b;
+};
+
+class reader
+{
+    public:
+        reader( const bytes &f, msg_type t ) : b( f ) {
+            ok = !b.empty() && b[0] == static_cast<uint8_t>( t );
+            pos = 1;
+        }
+        uint8_t u8() {
+            if( !ok || pos >= b.size() ) {
+                ok = false;
+                return 0;
+            }
+            return b[pos++];
+        }
+        uint16_t u16() {
+            const uint16_t lo = u8();
+            const uint16_t hi = u8();
+            return static_cast<uint16_t>( lo | ( hi << 8 ) );
+        }
+        uint32_t u32() {
+            const uint32_t lo = u16();
+            const uint32_t hi = u16();
+            return lo | ( hi << 16 );
+        }
+        uint64_t u64() {
+            const uint64_t lo = u32();
+            const uint64_t hi = u32();
+            return lo | ( hi << 32 );
+        }
+        int8_t i8() {
+            return static_cast<int8_t>( u8() );
+        }
+        int32_t i32() {
+            return static_cast<int32_t>( u32() );
+        }
+        int64_t i64() {
+            return static_cast<int64_t>( u64() );
+        }
+        bool boolean() {
+            const uint8_t v = u8();
+            if( v > 1 ) {
+                ok = false;
+            }
+            return v == 1;
+        }
+        std::string str() {
+            const size_t n = u16();
+            if( !ok || n > max_string || b.size() - pos < n ) {
+                ok = false;
+                return std::string();
+            }
+            std::string s( b.begin() + pos, b.begin() + pos + n );
+            pos += n;
+            return s;
+        }
+        // Valid only if every byte was consumed exactly.
+        bool done() const {
+            return ok && pos == b.size();
+        }
+        bool ok = false;
+    private:
+        const bytes &b;
+        size_t pos = 0;
+};
+
+} // namespace
+
+bytes encode( const hello_msg &m )
+{
+    writer w( msg_type::hello );
+    w.u16( m.version );
+    w.str( m.build );
+    w.str( m.content_hash );
+    w.str( m.name );
+    w.str( m.token );
+    return w.b;
+}
+
+bytes encode( const welcome_msg &m )
+{
+    writer w( msg_type::welcome );
+    w.u8( m.slot );
+    w.i32( m.character_id );
+    w.str( m.token );
+    w.i64( m.turn );
+    return w.b;
+}
+
+bytes encode( const reject_msg &m )
+{
+    writer w( msg_type::reject );
+    w.str( m.reason );
+    return w.b;
+}
+
+bytes encode( const input_msg &m )
+{
+    writer w( msg_type::input );
+    w.u32( m.seq );
+    w.u8( static_cast<uint8_t>( m.action ) );
+    w.i8( m.dx );
+    w.i8( m.dy );
+    return w.b;
+}
+
+bytes encode( const input_result_msg &m )
+{
+    writer w( msg_type::input_result );
+    w.u32( m.seq );
+    w.u8( static_cast<uint8_t>( m.status ) );
+    w.i32( m.x );
+    w.i32( m.y );
+    w.i32( m.z );
+    w.i64( m.turn );
+    return w.b;
+}
+
+bytes encode( const state_msg &m )
+{
+    writer w( msg_type::state );
+    w.i64( m.turn );
+    w.u32( m.tick );
+    const size_t n = std::min( m.players.size(), max_list );
+    w.u8( static_cast<uint8_t>( n ) );
+    for( size_t i = 0; i < n; ++i ) {
+        const player_state &p = m.players[i];
+        w.u8( p.slot );
+        w.i32( p.character_id );
+        w.boolean( p.connected );
+        w.boolean( p.alive );
+        w.i32( p.x );
+        w.i32( p.y );
+        w.i32( p.z );
+        w.i32( p.hp );
+        w.i32( p.moves );
+    }
+    return w.b;
+}
+
+bytes encode( const ui_request_msg &m )
+{
+    writer w( msg_type::ui_request );
+    w.u32( m.request_id );
+    w.u8( m.kind );
+    w.u8( m.slot );
+    w.boolean( m.popup );
+    w.boolean( m.allow_cancel );
+    w.boolean( m.default_answer );
+    w.str( m.text );
+    const size_t n = std::min( m.options.size(), max_list );
+    w.u8( static_cast<uint8_t>( n ) );
+    for( size_t i = 0; i < n; ++i ) {
+        w.str( m.options[i] );
+    }
+    return w.b;
+}
+
+bytes encode( const ui_answer_msg &m )
+{
+    writer w( msg_type::ui_answer );
+    w.u32( m.request_id );
+    w.i32( m.value );
+    return w.b;
+}
+
+bytes encode_bye()
+{
+    writer w( msg_type::bye );
+    return w.b;
+}
+
+std::optional<msg_type> peek_type( const bytes &frame )
+{
+    if( frame.empty() ) {
+        return std::nullopt;
+    }
+    switch( static_cast<msg_type>( frame[0] ) ) {
+        case msg_type::hello:
+        case msg_type::input:
+        case msg_type::ui_answer:
+        case msg_type::bye:
+        case msg_type::welcome:
+        case msg_type::reject:
+        case msg_type::input_result:
+        case msg_type::state:
+        case msg_type::ui_request:
+            return static_cast<msg_type>( frame[0] );
+    }
+    return std::nullopt;
+}
+
+std::optional<hello_msg> decode_hello( const bytes &frame )
+{
+    reader r( frame, msg_type::hello );
+    hello_msg m;
+    m.version = r.u16();
+    m.build = r.str();
+    m.content_hash = r.str();
+    m.name = r.str();
+    m.token = r.str();
+    if( !r.done() ) {
+        return std::nullopt;
+    }
+    return m;
+}
+
+std::optional<welcome_msg> decode_welcome( const bytes &frame )
+{
+    reader r( frame, msg_type::welcome );
+    welcome_msg m;
+    m.slot = r.u8();
+    m.character_id = r.i32();
+    m.token = r.str();
+    m.turn = r.i64();
+    if( !r.done() || m.slot < 1 || m.slot > 4 ) {
+        return std::nullopt;
+    }
+    return m;
+}
+
+std::optional<reject_msg> decode_reject( const bytes &frame )
+{
+    reader r( frame, msg_type::reject );
+    reject_msg m;
+    m.reason = r.str();
+    if( !r.done() ) {
+        return std::nullopt;
+    }
+    return m;
+}
+
+std::optional<input_msg> decode_input( const bytes &frame )
+{
+    reader r( frame, msg_type::input );
+    input_msg m;
+    m.seq = r.u32();
+    const uint8_t action = r.u8();
+    m.dx = r.i8();
+    m.dy = r.i8();
+    if( !r.done() || action > static_cast<uint8_t>( input_action::move ) ) {
+        return std::nullopt;
+    }
+    m.action = static_cast<input_action>( action );
+    return m;
+}
+
+std::optional<input_result_msg> decode_input_result( const bytes &frame )
+{
+    reader r( frame, msg_type::input_result );
+    input_result_msg m;
+    m.seq = r.u32();
+    const uint8_t status = r.u8();
+    m.x = r.i32();
+    m.y = r.i32();
+    m.z = r.i32();
+    m.turn = r.i64();
+    if( !r.done() || status > static_cast<uint8_t>( input_status::invalid ) ) {
+        return std::nullopt;
+    }
+    m.status = static_cast<input_status>( status );
+    return m;
+}
+
+std::optional<state_msg> decode_state( const bytes &frame )
+{
+    reader r( frame, msg_type::state );
+    state_msg m;
+    m.turn = r.i64();
+    m.tick = r.u32();
+    const size_t n = r.u8();
+    if( n > max_list ) {
+        return std::nullopt;
+    }
+    for( size_t i = 0; i < n && r.ok; ++i ) {
+        player_state p;
+        p.slot = r.u8();
+        p.character_id = r.i32();
+        p.connected = r.boolean();
+        p.alive = r.boolean();
+        p.x = r.i32();
+        p.y = r.i32();
+        p.z = r.i32();
+        p.hp = r.i32();
+        p.moves = r.i32();
+        if( p.slot < 1 || p.slot > 4 ) {
+            return std::nullopt;
+        }
+        m.players.push_back( p );
+    }
+    if( !r.done() ) {
+        return std::nullopt;
+    }
+    return m;
+}
+
+std::optional<ui_request_msg> decode_ui_request( const bytes &frame )
+{
+    reader r( frame, msg_type::ui_request );
+    ui_request_msg m;
+    m.request_id = r.u32();
+    m.kind = r.u8();
+    m.slot = r.u8();
+    m.popup = r.boolean();
+    m.allow_cancel = r.boolean();
+    m.default_answer = r.boolean();
+    m.text = r.str();
+    const size_t n = r.u8();
+    for( size_t i = 0; i < n && r.ok; ++i ) {
+        m.options.push_back( r.str() );
+    }
+    if( !r.done() || m.kind > 2 || m.slot < 1 || m.slot > 4 ) {
+        return std::nullopt;
+    }
+    return m;
+}
+
+std::optional<ui_answer_msg> decode_ui_answer( const bytes &frame )
+{
+    reader r( frame, msg_type::ui_answer );
+    ui_answer_msg m;
+    m.request_id = r.u32();
+    m.value = r.i32();
+    if( !r.done() ) {
+        return std::nullopt;
+    }
+    return m;
+}
+
+} // namespace coop_net

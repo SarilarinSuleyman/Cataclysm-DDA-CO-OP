@@ -229,7 +229,38 @@ void turn_upkeep( map &m, npc &who )
     who.update_body_wetness( *get_weather().weather_precise );
 }
 
+static std::function<void()> &before_hook()
+{
+    static std::function<void()> h;
+    return h;
+}
+
+static std::function<void()> &after_hook()
+{
+    static std::function<void()> h;
+    return h;
+}
+
+void set_tick_hooks( std::function<void()> before, std::function<void()> after )
+{
+    before_hook() = std::move( before );
+    after_hook() = std::move( after );
+}
+
+static void tick_players( int tick_in_turn, int ticks_per_turn );
+
 void tick( int tick_in_turn, int ticks_per_turn )
+{
+    if( before_hook() ) {
+        before_hook()();
+    }
+    tick_players( tick_in_turn, ticks_per_turn );
+    if( after_hook() ) {
+        after_hook()();
+    }
+}
+
+static void tick_players( int tick_in_turn, int ticks_per_turn )
 {
     if( registry().empty() ) {
         return;

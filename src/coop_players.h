@@ -31,6 +31,7 @@
 // "Multiplayer active" means at least one remote player is registered; with
 // none registered every query below behaves like vanilla single-player.
 
+#include <functional>
 #include <vector>
 
 #include "character_id.h"
@@ -113,6 +114,11 @@ void turn_upkeep( map &m, npc &who );
 
 // coop_clock tick loop: grant this tick's move share and execute intents.
 void tick( int tick_in_turn, int ticks_per_turn );
+
+// P1-4: called at the start and the end of every tick(), also while no
+// remote player is registered (a host session pumps its network here:
+// receive before the players act, send results and state after).
+void set_tick_hooks( std::function<void()> before, std::function<void()> after );
 
 struct stats {
     long long actions = 0;
