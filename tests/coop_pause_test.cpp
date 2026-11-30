@@ -836,19 +836,20 @@ TEST_CASE( "coop_p16d_client_map_loading_files_submaps_at_the_right_place",
 {
     clear_map();
     coop_mode::set_client_process( true );
-    const tripoint_abs_omt far( 400, 400, 0 );
+    // (Not named "far": windows.h defines that as an empty macro.)
+    const tripoint_abs_omt distant( 400, 400, 0 );
     std::string errors;
     errors = capture_debugmsg_during( [&]() {
         for( int i = 0; i < 2; ++i ) {
             tinymap tm;
-            tm.load( far + point_rel_omt( 3 * i, 0 ), false );
+            tm.load( distant + point_rel_omt( 3 * i, 0 ), false );
         }
     } );
     coop_mode::set_client_process( false );
     CHECK( errors.empty() );
     for( int z = -OVERMAP_DEPTH; z <= OVERMAP_HEIGHT; ++z ) {
         CAPTURE( z );
-        const tripoint_abs_sm sm = project_to<coords::sm>( tripoint_abs_omt( far.xy(), z ) );
+        const tripoint_abs_sm sm = project_to<coords::sm>( tripoint_abs_omt( distant.xy(), z ) );
         CHECK( MAPBUFFER.lookup_submap( sm ) != nullptr );
         CHECK( MAPBUFFER.lookup_submap( sm + point_rel_sm( 1, 1 ) ) != nullptr );
     }
