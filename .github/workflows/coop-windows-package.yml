@@ -20,7 +20,7 @@ permissions:
 env:
   # Build release-only vcpkg dependencies (disk space), as msvc-full-features.yml.
   VCPKG_OVERLAY_TRIPLETS: ${{ github.workspace }}\.github\vcpkg_triplets
-  COOP_TEST_TAGS: '[coop_p16],[coop_p15],[coop_p14],[coop_p13],[coop_players],[coop_clock]'
+  COOP_TEST_TAGS: '[coop_p16c],[coop_p16],[coop_p15],[coop_p14],[coop_p13],[coop_players],[coop_clock]'
   # Graphical tileset for the package: UltiCa ("UltimateCataclysm", the game's
   # default TILES option) from I-am-Erk/CDDA-Tilesets, pinned to the newest
   # commit that predates this fork's game base (CleverRaven 5ade8a35,

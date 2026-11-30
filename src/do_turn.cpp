@@ -117,6 +117,8 @@ namespace turn_handler
 {
 bool cleanup_at_end()
 {
+    // Co-op prototype: the hosting session ends with the game.
+    coop_session::env_host_end();
     avatar &u = get_avatar();
     if( g->uquit == QUIT_DIED || g->uquit == QUIT_SUICIDE ) {
         // Put (non-hallucinations) into the overmap so they are not lost.

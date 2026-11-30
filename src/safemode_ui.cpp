@@ -6,6 +6,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <sstream>
 #include <string>
 #include <utility>
 
@@ -851,6 +852,46 @@ void safemode::serialize( JsonOut &json ) const
     }
 
     json.end_array();
+}
+
+std::string safemode::export_rules_json() const
+{
+    std::ostringstream out;
+    JsonOut json( out );
+    json.start_array();
+    for( const std::vector<rules_class> *rules : {
+             &global_rules, &character_rules
+         } ) {
+        for( const rules_class &elem : *rules ) {
+            json.start_object();
+            json.member( "rule", elem.rule );
+            json.member( "active", elem.active );
+            json.member( "whitelist", elem.whitelist );
+            json.member( "attitude", elem.attitude );
+            json.member( "proximity", elem.proximity );
+            json.member( "category", elem.category );
+            json.member( "movement_mode", elem.movement_mode );
+            json.end_object();
+        }
+    }
+    json.end_array();
+    return out.str();
+}
+
+void safemode::import_rules_json( const std::string &json )
+{
+    is_character = false;
+    character_rules.clear();
+    global_rules.clear();
+    if( !json.empty() ) {
+        try {
+            deserialize( json_loader::from_string( json ).get_array() );
+        } catch( const JsonError &e ) {
+            global_rules.clear();
+            DebugLog( D_WARNING, D_MAIN ) << "co-op: ignoring malformed Safe Mode rules: " << e.what();
+        }
+    }
+    create_rules();
 }
 
 void safemode::deserialize( const JsonArray &ja )

@@ -15,6 +15,7 @@
 #include "bodypart.h"
 #include "calendar.h"
 #include "character.h"
+#include "coop_mode.h"
 #include "coop_net.h"
 #include "coop_session.h"
 #include "coordinates.h"
@@ -64,6 +65,10 @@ struct client_state {
     // Inputs sent and not yet answered, and the held-key repeat filter.
     std::set<uint32_t> unanswered;
     input_repeat_filter repeats;
+    // P1-6c: the host epoch to stamp inputs with, and the shared mode.
+    uint32_t epoch = 0;
+    bool paused = false;
+    bool settings_sent = false;
     std::optional<state_msg> state;
     bool state_dirty = false;
     // Latest chunk per submap, and the chunk version (or blank) written into
@@ -397,6 +402,27 @@ void apply_state()
     }
     const state_msg &st = *s.state;
     calendar::turn = calendar::turn_zero + time_duration::from_turns( st.turn );
+    // P1-6c: the session's pace and pause state, as the host decided it.
+    coop_mode::view v;
+    v.mode = st.mode == 1 ? coop_mode::pace::combat : coop_mode::pace::realtime;
+    v.origin = static_cast<coop_mode::combat_origin>( st.origin );
+    v.paused = st.paused;
+    v.epoch = st.epoch;
+    v.round = st.round;
+    v.safe_rounds = st.safe_rounds;
+    v.exit_rounds = st.exit_rounds;
+    v.waiting = st.waiting;
+    const coop_mode::view old = coop_mode::current_view();
+    if( v.mode != old.mode ) {
+        if( v.mode == coop_mode::pace::combat ) {
+            add_msg( m_warning, "Combat mode!  Everyone acts in turns now." );
+        } else {
+            add_msg( m_info, "Back to real time." );
+        }
+    }
+    coop_mode::set_client_view( v );
+    s.epoch = st.epoch;
+    s.paused = st.paused;
     apply_players( st );
     apply_map();
     if( s.placed ) {
@@ -408,8 +434,14 @@ void apply_state()
 void send_input( input_action a, const point_rel_ms &d, const std::string &item_id = std::string() )
 {
     client_state &s = cs();
+    if( s.paused ) {
+        // The host decides when the game continues; nothing is queued.
+        add_msg( m_info, "The game is paused." );
+        return;
+    }
     input_msg m;
     m.seq = s.next_seq;
+    m.epoch = s.epoch;
     m.action = a;
     m.dx = static_cast<int8_t>( std::clamp( d.x(), -1, 1 ) );
     m.dy = static_cast<int8_t>( std::clamp( d.y(), -1, 1 ) );
@@ -453,6 +485,23 @@ void note_result( const input_result_msg &r )
         case result_reason::opened_door:
             add_msg( m_info, "You open the door." );
             return;
+        case result_reason::world_paused:
+            add_msg( m_info, "The game is paused." );
+            return;
+        case result_reason::combat_already:
+            add_msg( m_info, "Already in combat mode." );
+            return;
+        case result_reason::combat_threatened:
+            add_msg( m_warning, "Combat mode can't end while someone is in danger." );
+            return;
+        case result_reason::not_in_combat:
+            add_msg( m_info, "Not in combat mode." );
+            return;
+        case result_reason::threats_ignored:
+            if( r.detail > 0 ) {
+                add_msg( m_info, r.detail == 1 ? "Ignoring enemy!" : "Ignoring enemies!" );
+            }
+            return;
         default:
             break;
     }
@@ -483,8 +532,26 @@ void note_result( const input_result_msg &r )
         case input_status::superseded:
         case input_status::stale:
         case input_status::rate_limited:
+        case input_status::paused:
             return;
     }
+}
+
+void send_settings()
+{
+    client_state &s = cs();
+    if( !s.transport ) {
+        return;
+    }
+    const coop_mode::safe_settings mine = coop_mode::local_settings();
+    settings_msg m;
+    m.safe_mode = mine.enabled;
+    m.proximity = mine.proximity;
+    m.when_driving = mine.when_driving;
+    m.ignore_turns = mine.ignore_turns;
+    m.rules_json = mine.rules_json;
+    s.transport->send( 0, encode( m ) );
+    s.settings_sent = true;
 }
 
 // Returns true when the player asked to leave.
@@ -528,6 +595,20 @@ bool handle_key()
         case ACTION_LOOK:
             g->look_around();
             return false;
+        case ACTION_COOP_COMBAT:
+            send_input( coop_mode::current_view().mode == coop_mode::pace::combat ?
+                        input_action::combat_exit : input_action::combat_enter, point_rel_ms::zero );
+            return false;
+        case ACTION_IGNORE_ENEMY:
+            send_input( input_action::ignore_threats, point_rel_ms::zero );
+            return false;
+        case ACTION_TOGGLE_SAFEMODE:
+            // The player's own Safe Mode decides whether their threats start
+            // combat mode; the host evaluates it with these settings.
+            g->safe_mode = g->safe_mode == SAFE_MODE_OFF ? SAFE_MODE_ON : SAFE_MODE_OFF;
+            add_msg( m_info, g->safe_mode == SAFE_MODE_OFF ? "Safe mode OFF!" : "Safe mode ON!" );
+            send_settings();
+            return false;
         case ACTION_MESSAGES:
             Messages::display_messages();
             return false;
@@ -553,6 +634,8 @@ void handle_message( const bytes &data, bool &quit )
             if( std::optional<welcome_msg> w = decode_welcome( data ) ) {
                 s.slot = w->slot;
                 s.token = w->token;
+                s.epoch = w->epoch;
+                send_settings();
                 add_msg( m_good, "Connected to the co-op host as player %d.", s.slot );
             }
             return;
@@ -607,6 +690,8 @@ void stop()
     }
     // The next game loaded in this process connects again.
     s = client_state();
+    coop_mode::set_client_view( coop_mode::view() );
+    coop_mode::set_client_process( false );
 }
 
 } // namespace
@@ -632,6 +717,7 @@ bool run_frame( bool &quit )
         const std::string host = colon == std::string::npos ? address : address.substr( 0, colon );
         s.running = true;
         s.address = address;
+        coop_mode::set_client_process( true );
         if( port <= 0 || port > 65535 ) {
             popup( "CATA_COOP_CONNECT must be <ip>:<port>, not \"%s\".", address );
             quit = true;

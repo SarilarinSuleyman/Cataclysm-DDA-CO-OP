@@ -112,6 +112,12 @@ struct stats {
     int64_t player_actions = 0;
     int64_t moves_granted = 0;
     int64_t moves_capped = 0;         // positive balance above one turn discarded
+    // P1-6c combat mode: rounds resolved, players who timed out, and the real
+    // time each round took from start to resolution (microseconds).
+    int64_t combat_rounds = 0;
+    int64_t round_timeouts = 0;
+    int64_t total_round_us = 0;
+    int64_t worst_round_us = 0;
     time_point first_tick{};
     time_point last_tick{};
     // Real time spent inside each tick (player actions, other player

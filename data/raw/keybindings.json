@@ -3424,6 +3424,13 @@
   },
   {
     "type": "keybinding",
+    "name": "Co-op: start or end combat mode",
+    "category": "DEFAULTMODE",
+    "id": "coop_combat",
+    "bindings": [ { "input_method": "keyboard_any", "key": "`" } ]
+  },
+  {
+    "type": "keybinding",
     "name": "Whitelist enemy",
     "category": "DEFAULTMODE",
     "id": "whitelist_enemy",

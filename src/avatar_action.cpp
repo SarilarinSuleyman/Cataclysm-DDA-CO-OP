@@ -19,6 +19,7 @@
 #include "calendar.h"
 #include "character.h"
 #include "color.h"
+#include "coop_mode.h"
 #include "coop_players.h"
 #include "creature.h"
 #include "creature_tracker.h"
@@ -561,7 +562,9 @@ bool avatar_action::move( avatar &you, map &m, const tripoint_rel_ms &d )
     const tripoint_abs_ms abs_dest_loc = here.get_abs( dest_loc );
     if( g->walk_move( dest_loc, via_ramp ) ) {
         // AUTOPEEK: If safe mode would be triggered after the move, look around and move back
-        if( g->safe_mode == SAFE_MODE_ON && !you.is_running() &&
+        // Co-op P1-6c: Safe Mode detects threats for combat mode; it never
+        // opens the look-around view.
+        if( !coop_mode::active() && g->safe_mode == SAFE_MODE_ON && !you.is_running() &&
             you.pos_abs() == abs_dest_loc ) {
             here.build_map_cache( dest_loc.z() );
             here.update_visibility_cache( dest_loc.z() );

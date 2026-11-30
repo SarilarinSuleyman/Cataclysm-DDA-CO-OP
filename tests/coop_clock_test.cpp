@@ -12,6 +12,7 @@
 #include "cata_catch.h"
 #include "character.h"
 #include "coop_clock.h"
+#include "coop_mode.h"
 #include "game.h"
 #include "map.h"
 #include "map_helpers.h"
@@ -91,6 +92,7 @@ struct scheduler_fixture {
         coop_clock::set_config_override( cfg );
         coop_clock::set_time_source( &time );
         coop_clock::reset();
+        coop_mode::reset();
         coop_clock::reset_stats();
     }
     ~scheduler_fixture() {
@@ -98,6 +100,7 @@ struct scheduler_fixture {
         coop_clock::set_time_source( nullptr );
         coop_clock::set_config_override( std::nullopt );
         coop_clock::reset();
+        coop_mode::reset();
     }
 };
 

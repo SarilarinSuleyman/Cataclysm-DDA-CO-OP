@@ -4,10 +4,14 @@
 #include <climits>
 #include <cstdint>
 #include <cmath>
+#include <map>
+#include <set>
 #include <thread>
+#include <vector>
 
 #include "avatar.h"
 #include "character.h"
+#include "coop_mode.h"
 #include "coop_players.h"
 #include "options.h"
 #include "perf.h"
@@ -60,6 +64,8 @@ struct scheduler_state {
     bool deadline_active = false;
     time_point deadline{};
     time_point last_keyboard_poll{};
+    // P1-6c: consecutive combat rounds in which a player timed out.
+    std::map<int, int> round_timeouts;
 };
 
 scheduler_state &state()
@@ -77,6 +83,174 @@ time_source &source()
 bool same_clock_config( const config &a, const config &b )
 {
     return a.real_hours_per_day == b.real_hours_per_day && a.ticks_per_turn == b.ticks_per_turn;
+}
+
+std::vector<tripoint_abs_ms> player_positions()
+{
+    std::vector<tripoint_abs_ms> out;
+    for( const coop_players::player_info &pi : coop_players::active_players() ) {
+        if( const Character *c = coop_players::find_player( pi.slot ) ) {
+            out.push_back( c->pos_abs() );
+        }
+    }
+    return out;
+}
+
+using keyboard_fn = std::function<action_result( time_point deadline )>;
+using world_tick_fn = std::function<void( int tick_in_turn, int ticks_per_turn )>;
+
+// P1-6c: one shared combat round (docs/coop/P1-6c_pause_and_combat.md).
+// The rest of this game turn (ticks first_tick..ticks-1) becomes one round:
+// every player gets the rest of the turn's moves at once, the players who
+// must act are waited for (with a timeout), and the turn then continues in
+// do_turn() exactly as in vanilla: monsters, NPCs and the world act once.
+// Returns true when the game is over.
+bool combat_round( scheduler_state &s, avatar &u, int turn_moves, int first_tick, int ticks,
+                   const keyboard_fn &keyboard_action, const world_tick_fn &world_tick,
+                   duration poll_interval )
+{
+    const coop_mode::config mc = coop_mode::current_config();
+    const time_point round_start = now();
+    coop_mode::begin_round();
+    ++s.st.combat_rounds;
+
+    int share = 0;
+    for( int k = first_tick; k < ticks; ++k ) {
+        share += move_share( turn_moves, ticks, k );
+    }
+    u.mod_moves( share );
+    s.st.moves_granted += share;
+    const int cap = std::max( u.get_speed(), 1 );
+    if( u.get_moves() > cap ) {
+        s.st.moves_capped += u.get_moves() - cap;
+        u.set_moves( cap );
+    }
+    coop_players::grant_remaining( first_tick, ticks );
+    s.st.ticks += ticks - first_tick;
+    s.next_tick += ticks - first_tick;
+    coop_players::run_tick_hooks_before();
+
+    const auto window = [&]( int slot ) {
+        const bool inactive = s.round_timeouts[slot] >= std::max( 1, mc.inactive_after );
+        return std::chrono::duration_cast<duration>( std::chrono::milliseconds(
+                    inactive ? mc.inactive_timeout_ms : mc.round_timeout_ms ) );
+    };
+    std::map<int, time_point> deadline;     // players this round waited for
+    std::set<int> timed_out;
+    std::map<int, long long> actions_before;
+    for( const coop_players::player_info &pi : coop_players::active_players() ) {
+        actions_before[pi.slot] = coop_players::actions_of( pi.slot );
+    }
+    bool host_acted = false;
+    const bool polling = coop_players::has_between_ticks_hook();
+    while( true ) {
+        if( coop_mode::take_pause_ended() ) {
+            // The world was paused (the host was in a menu): nobody's time
+            // to act ran during the pause.
+            for( auto &d : deadline ) {
+                d.second += coop_mode::last_pause_length();
+            }
+        }
+        if( polling ) {
+            coop_players::poll_between_ticks();
+        } else {
+            coop_players::act_now();
+        }
+        // An activity continues on its own; it never needs a submission.
+        while( u.get_moves() > 0 && u.activity && !u.has_effect( effect_sleep ) ) {
+            u.process_activity();
+        }
+        if( !coop_mode::in_combat() ) {
+            break;      // a granted exit request: the rest of the turn is real time again
+        }
+        // While someone is threatened, the round waits only for threatened
+        // players (the others are not forced to act). With nobody
+        // threatened, it waits for every player who can act, so the world
+        // never advances on its own.
+        const bool danger = coop_mode::anyone_threatened();
+        uint8_t mask = 0;
+        const time_point t = now();
+        for( const coop_players::player_info &pi : coop_players::active_players() ) {
+            if( !coop_players::can_act_in_round( pi.slot ) ) {
+                continue;
+            }
+            if( danger && !coop_mode::threatened( pi.slot ) ) {
+                continue;
+            }
+            auto d = deadline.find( pi.slot );
+            if( d == deadline.end() ) {
+                d = deadline.emplace( pi.slot, t + window( pi.slot ) ).first;
+            }
+            if( t >= d->second ) {
+                coop_players::hold_position( pi.slot );
+                timed_out.insert( pi.slot );
+                ++s.st.round_timeouts;
+                continue;
+            }
+            mask |= static_cast<uint8_t>( 1u << pi.slot );
+        }
+        coop_mode::set_waiting( mask );
+        if( mask == 0 ) {
+            break;
+        }
+        if( mask & ( 1u << coop_players::host_slot ) ) {
+            const time_point t0 = now();
+            action_result r;
+            if( s.provider != nullptr ) {
+                r = s.provider->act( u );
+            } else {
+                s.deadline = std::min( deadline[coop_players::host_slot], t0 + poll_interval );
+                s.last_keyboard_poll = t0;
+                s.deadline_active = true;
+                r = keyboard_action( s.deadline );
+                s.deadline_active = false;
+            }
+            if( r == action_result::game_over ) {
+                return true;
+            }
+            if( r == action_result::acted ) {
+                ++s.st.player_actions;
+                host_acted = true;
+                while( u.get_moves() > 0 && u.activity ) {
+                    u.process_activity();
+                }
+                continue;
+            }
+            if( s.provider != nullptr ) {
+                source().sleep_until( now() + poll_interval );
+            }
+        } else {
+            // Waiting for remote players only: their inputs arrive through
+            // the network poll at the top of the loop.
+            source().sleep_until( now() + poll_interval );
+        }
+    }
+    coop_mode::set_waiting( 0 );
+    // Players who did not use their moves hold position: nothing is banked,
+    // so nobody gets extra actions from a slow round.
+    for( const coop_players::player_info &pi : coop_players::active_players() ) {
+        if( coop_players::can_act_in_round( pi.slot ) ) {
+            coop_players::hold_position( pi.slot );
+        }
+        const bool acted = pi.slot == coop_players::host_slot ? host_acted :
+                           coop_players::actions_of( pi.slot ) != actions_before[pi.slot];
+        if( timed_out.count( pi.slot ) ) {
+            ++s.round_timeouts[pi.slot];
+        } else if( acted ) {
+            s.round_timeouts[pi.slot] = 0;      // any submission: active again
+        }
+    }
+    if( world_tick ) {
+        for( int k = first_tick; k < ticks; ++k ) {
+            world_tick( k, ticks );
+        }
+    }
+    coop_players::run_tick_hooks_after();
+    s.clock.anchor( now(), s.next_tick );
+    const int64_t us = to_us( now() - round_start );
+    s.st.total_round_us += us;
+    s.st.worst_round_us = std::max( s.st.worst_round_us, us );
+    return false;
 }
 
 } // namespace
@@ -219,12 +393,23 @@ void reset()
     s.next_tick = 0;
     s.pending_turn_moves.reset();
     s.deadline_active = false;
+    s.round_timeouts.clear();
 }
 
 void on_avatar_process_turn( avatar &u, int moves_before )
 {
     state().pending_turn_moves = u.get_moves() - moves_before;
     u.set_moves( moves_before );
+    // P1-6c: monsters and the world have acted. In combat mode this ends the
+    // round (threat-free rounds are counted); in real time a threat that
+    // came into view starts combat before the next turn.
+    if( coop_mode::active() ) {
+        if( coop_mode::in_combat() ) {
+            coop_mode::round_end();
+        } else {
+            coop_mode::evaluate_all();
+        }
+    }
     // P1-5: monsters and the world have acted for this turn; a host session
     // sends the results now instead of on the next tick.
     coop_players::notify_turn_end();
@@ -259,7 +444,21 @@ bool run_player_phase( avatar &u,
     const duration pause_threshold = std::chrono::milliseconds( cfg.pause_threshold_ms );
     const duration poll_interval = std::chrono::milliseconds( std::max( cfg.input_poll_ms, 1 ) );
 
+    const bool coop_rules = coop_mode::active();
     for( int k = 0; k < ticks; ++k ) {
+        if( coop_rules ) {
+            coop_mode::game_running();
+            if( coop_mode::take_pause_ended() ) {
+                // The world was paused for everyone: no catch-up afterwards.
+                clock.anchor( now(), s.next_tick );
+            }
+            if( coop_mode::in_combat() ) {
+                return combat_round( s, u, turn_moves, k, ticks, keyboard_action, world_tick,
+                                     std::chrono::milliseconds( std::max( cfg.input_poll_ms, 1 ) ) );
+            }
+        }
+        const std::vector<tripoint_abs_ms> positions_before = coop_rules ? player_positions() :
+                std::vector<tripoint_abs_ms>();
         const int64_t tick = s.next_tick;
         time_point t_now = now();
         if( ff ) {
@@ -375,6 +574,11 @@ bool run_player_phase( avatar &u,
         coop_players::tick( k, ticks );
         if( world_tick ) {
             world_tick( k, ticks );
+        }
+        if( coop_rules && player_positions() != positions_before ) {
+            // A player moved: a threat may have come into view. Combat then
+            // starts with the next tick (the rest of this turn is a round).
+            coop_mode::evaluate_all();
         }
         const int64_t work_us = std::max<int64_t>( 0, to_us( now() - t_now ) );
         if( s.st.tick_work_us.size() < 1000000 ) { // bounded: measurement aid only

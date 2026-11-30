@@ -30,6 +30,7 @@ struct registry_entry {
     // its ticks. Empty until the first upkeep: the first turn uses speed.
     bool has_pending = false;
     int pending = 0;
+    long long actions = 0;      // intents executed (P1-6c: who acted)
 };
 
 std::map<character_id, registry_entry> &registry()
@@ -305,6 +306,7 @@ static void act_on_intents( registry_entry &entry, npc &who )
             break;
         }
         ++st.actions;
+        ++entry.actions;
     }
     // P1-3: the avatar's movement events (avatar_moves, avatar_enters_omt)
     // are only sent for the avatar; send the player-targeted equivalent.
@@ -358,6 +360,81 @@ static void tick_players( int tick_in_turn, int ticks_per_turn )
         }
         act_on_intents( entry, *who );
     }
+}
+
+void run_tick_hooks_before()
+{
+    if( before_hook() ) {
+        before_hook()();
+    }
+}
+
+void run_tick_hooks_after()
+{
+    if( after_hook() ) {
+        after_hook()();
+    }
+}
+
+void grant_remaining( int first_tick, int ticks_per_turn )
+{
+    stats &st = mutable_stats();
+    for( auto &[id, entry] : registry() ) {
+        npc *who = g->find_npc( id );
+        if( who == nullptr || who->is_dead() ) {
+            continue;
+        }
+        const int turn_moves = entry.has_pending ? entry.pending : who->get_speed();
+        int share = 0;
+        for( int k = std::max( 0, first_tick ); k < ticks_per_turn; ++k ) {
+            share += coop_clock::move_share( turn_moves, ticks_per_turn, k );
+        }
+        who->mod_moves( share );
+        st.moves_granted += share;
+        const int cap = std::max( who->get_speed(), 1 );
+        if( who->get_moves() > cap ) {
+            st.moves_capped += who->get_moves() - cap;
+            who->set_moves( cap );
+        }
+    }
+}
+
+bool can_act_in_round( int slot )
+{
+    Character *who = find_player( slot );
+    if( who == nullptr || who->is_dead_state() || get_life_state( slot ) != life_state::alive ) {
+        return false;
+    }
+    if( who->has_effect( effect_sleep ) || who->get_moves() <= 0 || who->activity ) {
+        return false;
+    }
+    if( slot != host_slot ) {
+        for( const auto &[id, entry] : registry() ) {
+            if( entry.slot == slot ) {
+                return entry.source != nullptr && entry.source->connected();
+            }
+        }
+        return false;
+    }
+    return true;
+}
+
+void hold_position( int slot )
+{
+    Character *who = find_player( slot );
+    if( who != nullptr && !who->is_dead_state() && who->get_moves() > 0 ) {
+        who->pause();
+    }
+}
+
+long long actions_of( int slot )
+{
+    for( const auto &[id, entry] : registry() ) {
+        if( entry.slot == slot ) {
+            return entry.actions;
+        }
+    }
+    return 0;
 }
 
 const stats &get_stats()

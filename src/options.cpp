@@ -3074,6 +3074,25 @@ void options_manager::add_options_debug()
          to_translation( "Experimental, only used by the clock-driven scheduler.  If true, sleeping and long activities run as fast as possible, as in the normal game.  If false, they run at the clock's pace." ),
          true
        );
+
+    // Co-op P1-6c: shared combat mode (docs/coop/P1-6c_pause_and_combat.md).
+    add( "COOP_COMBAT_EXIT_ROUNDS", "debug",
+         to_translation( "[co-op prototype] Combat mode: threat-free rounds before real time" ),
+         to_translation( "Experimental, only used by the clock-driven scheduler.  Automatically started combat mode returns to real time after this many consecutive rounds in which no player is threatened.  Manually started combat mode never ends on its own." ),
+         10, 600, 50
+       );
+
+    add( "COOP_COMBAT_ROUND_TIMEOUT", "debug",
+         to_translation( "[co-op prototype] Combat mode: seconds to act in a round" ),
+         to_translation( "Experimental, only used by the clock-driven scheduler.  In combat mode, a player who must act has this many real seconds before the round goes on without them (they hold position)." ),
+         5, 300, 30
+       );
+
+    add( "COOP_COMBAT_INACTIVE_TIMEOUT", "debug",
+         to_translation( "[co-op prototype] Combat mode: seconds for an inactive player" ),
+         to_translation( "Experimental, only used by the clock-driven scheduler.  After two rounds in a row without acting, a player gets this many seconds per round until they act again." ),
+         0, 30, 5
+       );
 }
 
 void options_manager::add_options_android()

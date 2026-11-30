@@ -124,6 +124,12 @@ class safemode
 
         void serialize( JsonOut &json ) const;
         void deserialize( const JsonArray &ja );
+
+        // Co-op P1-6c: all rules (global, then character) as one JSON array,
+        // and a rule set built from such an array, so the co-op host can
+        // evaluate another player's own Safe Mode rules.
+        std::string export_rules_json() const;
+        void import_rules_json( const std::string &json );
 };
 
 safemode &get_safemode();

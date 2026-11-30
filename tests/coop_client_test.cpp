@@ -15,6 +15,7 @@
 #include "cata_catch.h"
 #include "coop_client.h"
 #include "coop_clock.h"
+#include "coop_mode.h"
 #include "coop_events.h"
 #include "coop_net.h"
 #include "coop_players.h"
@@ -86,6 +87,7 @@ struct client_fixture {
         coop_clock::set_time_source( &time );
         coop_clock::set_intent_provider( &host_input );
         coop_clock::reset();
+        coop_mode::reset();
         get_avatar().set_moves( 0 );
         cfg.make_character = []( int slot ) {
             npc &guy = spawn_npc( get_avatar().pos_bub().xy() + point_rel_ms( 3, 3 * ( slot - 2 ) ),
@@ -103,6 +105,7 @@ struct client_fixture {
         coop_clock::set_time_source( nullptr );
         coop_clock::set_config_override( std::nullopt );
         coop_clock::reset();
+        coop_mode::reset();
         clear_map();
     }
     void turn( bot_client &c ) {

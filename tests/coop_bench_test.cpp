@@ -42,6 +42,7 @@
 #include "cata_catch.h"
 #include "character.h"
 #include "coop_clock.h"
+#include "coop_mode.h"
 #include "coordinates.h"
 #include "creature.h"
 #include "creature_tracker.h"
@@ -597,6 +598,7 @@ void run_fixture_clock( const bench_config &cfg, const fixture &fx )
     coop_clock::set_config_override( ccfg );
     coop_clock::set_intent_provider( &intents );
     coop_clock::reset();
+    coop_mode::reset();
     coop_clock::reset_stats();
 
     const double scale = 86400.0 / ( ccfg.real_hours_per_day * 3600.0 );
@@ -636,6 +638,7 @@ void run_fixture_clock( const bench_config &cfg, const fixture &fx )
     coop_clock::set_intent_provider( nullptr );
     coop_clock::set_config_override( std::nullopt );
     coop_clock::reset();
+    coop_mode::reset();
     g->safe_mode = old_safe_mode;
 
     bench_config csv_cfg = cfg;
@@ -1039,6 +1042,7 @@ void run_mp_scene( const bench_config &cfg, const mp_scene &sc )
     coop_clock::set_config_override( ccfg );
     coop_clock::set_intent_provider( pl.host.get() );
     coop_clock::reset();
+    coop_mode::reset();
     coop_clock::reset_stats();
     coop_players::reset_stats();
 
@@ -1086,6 +1090,7 @@ void run_mp_scene( const bench_config &cfg, const mp_scene &sc )
     coop_clock::set_intent_provider( nullptr );
     coop_clock::set_config_override( std::nullopt );
     coop_clock::reset();
+    coop_mode::reset();
     g->safe_mode = old_safe_mode;
 
     const size_t turns = turn_compute.size();
@@ -1241,6 +1246,7 @@ TEST_CASE( "coop_determinism", "[.][coop_determinism]" )
     coop_clock::set_time_source( &fake );
     coop_clock::set_intent_provider( pl.host.get() );
     coop_clock::reset();
+    coop_mode::reset();
     const int monsters_start = count_world().monsters;
     std::ostringstream o;
     o << "[coop_determinism] ai=" << ( per_tick ? "tick" : "turn" ) << " seed=20261128 turns=" << turns
@@ -1281,6 +1287,7 @@ TEST_CASE( "coop_determinism", "[.][coop_determinism]" )
     coop_clock::set_time_source( nullptr );
     coop_clock::set_config_override( std::nullopt );
     coop_clock::reset();
+    coop_mode::reset();
     g->safe_mode = old_safe_mode;
     teardown_mp_scene();
 }

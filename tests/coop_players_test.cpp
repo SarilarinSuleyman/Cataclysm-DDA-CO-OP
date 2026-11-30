@@ -9,6 +9,7 @@
 #include "cata_catch.h"
 #include "character.h"
 #include "coop_clock.h"
+#include "coop_mode.h"
 #include "coop_players.h"
 #include "coordinates.h"
 #include "creature_tracker.h"
@@ -81,6 +82,7 @@ struct clock_fixture {
         coop_clock::set_time_source( &time );
         coop_clock::set_intent_provider( &host );
         coop_clock::reset();
+        coop_mode::reset();
         coop_clock::reset_stats();
         coop_players::reset_stats();
     }
@@ -90,6 +92,7 @@ struct clock_fixture {
         coop_clock::set_time_source( nullptr );
         coop_clock::set_config_override( std::nullopt );
         coop_clock::reset();
+        coop_mode::reset();
         // Leave no monsters, NPCs or "monster spotted" state behind: do_turn()
         // set safe mode to STOP and cached the visible monsters, which made
         // later tests' avatar_action::move() refuse to move.

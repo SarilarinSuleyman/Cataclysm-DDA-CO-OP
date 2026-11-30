@@ -77,6 +77,7 @@
 #include "computer.h"
 #include "computer_session.h"
 #include "construction.h"
+#include "coop_mode.h"
 #include "construction_group.h"
 #include "contents_change_handler.h"
 #include "coordinates.h"
@@ -2667,6 +2668,7 @@ input_context get_default_mode_input_context()
         ctxt.register_action( "autosafe" );
         ctxt.register_action( "autoattack" );
         ctxt.register_action( "ignore_enemy" );
+        ctxt.register_action( "coop_combat" );
         ctxt.register_action( "whitelist_enemy" );
         ctxt.register_action( "workout" );
         ctxt.register_action( "save" );
@@ -3408,6 +3410,7 @@ void game::draw( ui_adaptor &ui )
     wnoutrefresh( w_terrain );
 
     draw_panels( true );
+    draw_coop_indicator();
 
     // Ensure that the cursor lands on the character when everything is drawn.
     // This allows screen readers to describe the area around the player, making it
@@ -3416,6 +3419,25 @@ void game::draw( ui_adaptor &ui )
     ui.set_cursor( w_terrain, -u.view_offset.xy().raw() + point( POSX, POSY ) );
 
     u.view_offset = real_offset;
+}
+
+// Co-op P1-6c: [PAUSED] / [COMBAT MODE] at the top of the map view.
+void game::draw_coop_indicator()
+{
+    const std::string text = coop_mode::indicator_text();
+    if( text.empty() || !w_terrain ) {
+        return;
+    }
+    const bool paused = coop_mode::current_view().paused;
+    const int width = std::min( utf8_width( text ) + 2, std::max( 1, getmaxx( w_terrain ) ) );
+    const point at( getbegx( w_terrain ) + std::max( 0, ( getmaxx( w_terrain ) - width ) / 2 ),
+                    getbegy( w_terrain ) );
+    catacurses::window w = catacurses::newwin( 1, width, at );
+    const nc_color col = paused ? c_white_red : c_light_red;
+    werase( w );
+    mvwprintz( w, point::zero, col, std::string( width, ' ' ) );
+    trim_and_print( w, point( 1, 0 ), width - 2, col, text );
+    wnoutrefresh( w );
 }
 
 void game::draw_panels( bool force_draw )
@@ -4010,7 +4032,10 @@ void game::mon_info_update( )
         }
     }
 
-    if( uistate.distraction_hostile_spotted && newseen > mostseen ) {
+    // Co-op P1-6c: in co-op, Safe Mode never stops the player or opens a
+    // prompt; the co-op host evaluates threats for every player and switches
+    // the whole session to combat mode instead (coop_mode).
+    if( !coop_mode::active() && uistate.distraction_hostile_spotted && newseen > mostseen ) {
         if( newseen - mostseen == 1 ) {
             if( !new_seen_mon.empty() ) {
                 monster &critter = *new_seen_mon.back();

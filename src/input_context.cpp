@@ -2,10 +2,12 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cctype>
 #include <cstddef>
 #include <cstdint>
 #include <exception>
+#include <functional>
 #include <iterator>
 #include <list>
 #include <memory>
@@ -474,6 +476,60 @@ const std::string &input_context::handle_input()
     return handle_input( timeout );
 }
 
+namespace
+{
+struct input_background {
+    std::function<void()> hook;
+    int slice_ms = 16;
+};
+input_background &background()
+{
+    static input_background b;
+    return b;
+}
+} // namespace
+
+void set_input_background_hook( std::function<void()> hook, int slice_ms )
+{
+    background().hook = std::move( hook );
+    background().slice_ms = std::max( 1, slice_ms );
+}
+
+// Waits for one input event. With a background hook, a long or blocking wait
+// is split into slices; the hook runs between them and the wait continues
+// until an event arrives or the caller's own timeout has passed.
+static input_event wait_for_input_event( const keyboard_mode mode )
+{
+    input_background &bg = background();
+    const int wanted = inp_mngr.get_timeout();
+    if( !bg.hook || ( wanted >= 0 && wanted <= bg.slice_ms ) ) {
+        if( bg.hook ) {
+            bg.hook();
+        }
+        return inp_mngr.get_input_event( mode );
+    }
+    const auto start = std::chrono::steady_clock::now();
+    while( true ) {
+        int slice = bg.slice_ms;
+        if( wanted >= 0 ) {
+            const int spent = static_cast<int>( std::chrono::duration_cast<std::chrono::milliseconds>(
+                                                    std::chrono::steady_clock::now() - start ).count() );
+            slice = std::clamp( wanted - spent, 0, bg.slice_ms );
+        }
+        inp_mngr.set_timeout( std::max( slice, 1 ) );
+        input_event ev = inp_mngr.get_input_event( mode );
+        inp_mngr.set_timeout( wanted );
+        if( ev.type != input_event_t::timeout ) {
+            return ev;
+        }
+        if( wanted >= 0 &&
+            std::chrono::steady_clock::now() - start >= std::chrono::milliseconds( wanted ) ) {
+            return ev;      // the caller's own timeout
+        }
+        bg.hook();
+    }
+}
+
 const std::string &input_context::handle_input( const int timeout )
 {
     cata_timer handle_input_timer( "handle_input", true );
@@ -485,7 +541,7 @@ const std::string &input_context::handle_input( const int timeout )
     const std::string *result = &CATA_ERROR;
     while( true ) {
 
-        next_action = inp_mngr.get_input_event( preferred_keyboard_mode );
+        next_action = wait_for_input_event( preferred_keyboard_mode );
         if( next_action.type == input_event_t::timeout ) {
             result = &TIMEOUT;
             break;

@@ -132,7 +132,11 @@ class tcp_client_transport : public transport
 // self state and an optional local view in the state message.
 // Version 3 (P1-6): player names, per-body-part HP in the self state and
 // map chunks for the in-game client.
-constexpr uint16_t protocol_version = 3;
+// Version 4 (P1-6c): shared pause and combat mode. The state carries the pace
+// (real time / combat), the pause flag and the epoch; inputs carry the epoch
+// the client saw; combat requests and "ignore enemy" are inputs; a settings
+// message carries the player's Safe Mode settings.
+constexpr uint16_t protocol_version = 4;
 // Upper bound for one frame; larger frames are malformed.
 constexpr size_t max_frame_size = 64 * 1024;
 
@@ -142,6 +146,7 @@ enum class msg_type : uint8_t {
     input = 2,
     ui_answer = 3,
     bye = 4,
+    settings = 5,
     // host -> client
     welcome = 20,
     reject = 21,
@@ -161,8 +166,13 @@ enum class input_action : uint8_t {
     // item type id, empty = the first item there
     open_door = 4,  // dx, dy not both 0
     close_door = 5, // dx, dy not both 0
+    // P1-6c: requests about the shared mode (not character actions: answered
+    // at once, also while the character has no moves).
+    combat_enter = 6,   // start manual combat mode
+    combat_exit = 7,    // ask to return to real time
+    ignore_threats = 8, // "ignore enemy": the current threats, for this player
 };
-constexpr uint8_t max_input_action = 5;
+constexpr uint8_t max_input_action = 8;
 
 enum class input_status : uint8_t {
     applied = 0,
@@ -171,8 +181,9 @@ enum class input_status : uint8_t {
     superseded = 3,   // dropped unexecuted: a newer input replaced it (buffer full)
     stale = 4,        // dropped unexecuted: waited too long for the character
     rate_limited = 5, // dropped unexecuted: the client sent too fast
+    paused = 6,       // dropped unexecuted: the world is paused (P1-6c)
 };
-constexpr uint8_t max_input_status = 5;
+constexpr uint8_t max_input_status = 6;
 
 // Why an input got its status (or what happened, for applied ones).
 enum class result_reason : uint8_t {
@@ -200,8 +211,17 @@ enum class result_reason : uint8_t {
     missed = 21,        // attack: no damage dealt
     hit = 22,           // attack: damage dealt (detail = damage)
     picked_up = 23,     // pickup: text = item name
+    // P1-6c
+    world_paused = 24,      // paused: the host's game is in a menu
+    old_epoch = 25,         // stale: sent before the last pause or mode change
+    combat_started = 26,
+    combat_already = 27,    // already in combat mode: nothing changes
+    combat_ended = 28,
+    combat_threatened = 29, // exit refused: a player is still threatened
+    not_in_combat = 30,
+    threats_ignored = 31,   // detail = number of creatures ignored
 };
-constexpr uint8_t max_result_reason = 23;
+constexpr uint8_t max_result_reason = 31;
 
 // hello flags
 constexpr uint8_t hello_want_view = 1;     // send a local glyph view in state
@@ -222,6 +242,7 @@ struct welcome_msg {
     int32_t character_id = 0;
     std::string token;          // keep to reconnect into the same slot
     int64_t turn = 0;
+    uint32_t epoch = 0;         // P1-6c: stamp inputs with this until a state
 };
 
 struct reject_msg {
@@ -230,6 +251,7 @@ struct reject_msg {
 
 struct input_msg {
     uint32_t seq = 0;           // strictly increasing per connection
+    uint32_t epoch = 0;         // the host epoch the client saw (P1-6c)
     input_action action = input_action::wait;
     int8_t dx = 0;
     int8_t dy = 0;
@@ -299,7 +321,27 @@ struct state_msg {
     uint8_t view_w = 0;
     uint8_t view_h = 0;
     std::string view;
+    // P1-6c: the session's pace and pause state (coop_mode).
+    uint8_t mode = 0;           // 0 = real time, 1 = combat
+    uint8_t origin = 0;         // combat: 1 = automatic, 2 = manual
+    bool paused = false;
+    uint32_t epoch = 0;
+    uint32_t round = 0;
+    uint16_t safe_rounds = 0;
+    uint16_t exit_rounds = 50;
+    uint8_t waiting = 0;        // bit n = slot n still has to act this round
 };
+
+// P1-6c: a player's Safe Mode settings (client -> host). The host evaluates
+// threats for every player with that player's own settings.
+struct settings_msg {
+    bool safe_mode = true;
+    int32_t proximity = 0;      // 0 = view distance
+    bool when_driving = false;
+    int32_t ignore_turns = 200;
+    std::string rules_json;     // up to max_long_string bytes
+};
+constexpr size_t max_long_string = 48 * 1024;
 // Bytes of an encoded state frame before the per-tick header ends (type,
 // turn, tick): frames equal from here on carry the same content.
 constexpr size_t state_header_size = 1 + 8 + 4;
@@ -384,6 +426,7 @@ bytes encode( const state_msg &m );
 bytes encode( const ui_request_msg &m );
 bytes encode( const ui_answer_msg &m );
 bytes encode( const map_chunk_msg &m );
+bytes encode( const settings_msg &m );
 bytes encode_bye();
 
 // Type of a frame, or nullopt when the frame is empty or of unknown type.
@@ -399,6 +442,7 @@ std::optional<state_msg> decode_state( const bytes &frame );
 std::optional<ui_request_msg> decode_ui_request( const bytes &frame );
 std::optional<ui_answer_msg> decode_ui_answer( const bytes &frame );
 std::optional<map_chunk_msg> decode_map_chunk( const bytes &frame );
+std::optional<settings_msg> decode_settings( const bytes &frame );
 
 } // namespace coop_net
 

@@ -303,6 +303,8 @@ std::string action_ident( action_id act )
             return "toggle_language_to_en";
         case ACTION_IGNORE_ENEMY:
             return "ignore_enemy";
+        case ACTION_COOP_COMBAT:
+            return "coop_combat";
         case ACTION_WHITELIST_ENEMY:
             return "whitelist_enemy";
         case ACTION_WORKOUT:
@@ -1017,6 +1019,7 @@ action_id handle_action_menu( map &here )
             REGISTER_ACTION( ACTION_TOGGLE_SAFEMODE );
             REGISTER_ACTION( ACTION_TOGGLE_AUTOSAFE );
             REGISTER_ACTION( ACTION_IGNORE_ENEMY );
+            REGISTER_ACTION( ACTION_COOP_COMBAT );
             REGISTER_ACTION( ACTION_TOGGLE_AUTO_FEATURES );
             REGISTER_ACTION( ACTION_TOGGLE_AUTO_PULP_BUTCHER );
             REGISTER_ACTION( ACTION_TOGGLE_AUTO_MINING );

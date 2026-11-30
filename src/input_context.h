@@ -36,6 +36,12 @@ class window;
  * input(keyboard, gamepad etc.) and game.
  */
 class input_context;
+
+// Co-op P1-6c: a callback run about every `slice_ms` while any screen waits
+// for input (input_context::handle_input). The co-op host uses it to keep its
+// network running while a menu or query is open; with no hook set, input
+// handling is unchanged.
+void set_input_background_hook( std::function<void()> hook, int slice_ms = 16 );
 struct input_context_handle {
     input_context *cxtx;
 };

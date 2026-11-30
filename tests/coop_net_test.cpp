@@ -23,6 +23,7 @@
 #include "cata_catch.h"
 #include "condition.h"
 #include "coop_clock.h"
+#include "coop_mode.h"
 #include "coop_events.h"
 #include "coop_net.h"
 #include "coop_players.h"
@@ -107,6 +108,16 @@ struct net_fixture {
         coop_clock::set_time_source( &time );
         coop_clock::set_intent_provider( &host_input );
         coop_clock::reset();
+        coop_mode::reset();
+        // P1-6c: these tests cover real-time play. With Safe Mode off no
+        // player's threat starts the shared combat mode (coop_combat_test
+        // covers that).
+        g->safe_mode = SAFE_MODE_OFF;
+        coop_mode::safe_settings off;
+        off.enabled = false;
+        for( int slot = 2; slot <= coop_players::max_players; ++slot ) {
+            coop_mode::set_remote_settings( slot, off );
+        }
         get_avatar().set_moves( 0 );
         cfg.make_character = []( int slot ) {
             const avatar &u = get_avatar();
@@ -123,6 +134,7 @@ struct net_fixture {
         coop_clock::set_time_source( nullptr );
         coop_clock::set_config_override( std::nullopt );
         coop_clock::reset();
+        coop_mode::reset();
         clear_map();
         g->safe_mode = old_safe_mode;
         g->mon_info_update();
@@ -199,7 +211,7 @@ TEST_CASE( "coop_p14_protocol_round_trip_and_validation", "[coop_p14]" )
     trailing.push_back( 0 );
     CHECK_FALSE( decode_input( trailing ) );
     bytes bad_action = in;
-    bad_action[5] = 9;
+    bad_action[9] = max_input_action + 1;   // type, seq (4), epoch (4), action
     CHECK_FALSE( decode_input( bad_action ) );
     ps.slot = 9;
     s.players[0] = ps;

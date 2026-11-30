@@ -20,6 +20,7 @@
 #include "calendar.h"
 #include "cata_catch.h"
 #include "coop_clock.h"
+#include "coop_mode.h"
 #include "coop_events.h"
 #include "coop_net.h"
 #include "coop_players.h"
@@ -108,6 +109,16 @@ struct play_fixture {
         coop_clock::set_time_source( &time );
         coop_clock::set_intent_provider( &host_input );
         coop_clock::reset();
+        coop_mode::reset();
+        // P1-6c: these tests cover real-time play. With Safe Mode off no
+        // player's threat starts the shared combat mode (coop_combat_test
+        // covers that).
+        g->safe_mode = SAFE_MODE_OFF;
+        coop_mode::safe_settings off;
+        off.enabled = false;
+        for( int slot = 2; slot <= coop_players::max_players; ++slot ) {
+            coop_mode::set_remote_settings( slot, off );
+        }
         get_avatar().set_moves( 0 );
         cfg.make_character = [this]( int slot ) {
             const avatar &u = get_avatar();
@@ -134,6 +145,7 @@ struct play_fixture {
         coop_clock::set_time_source( nullptr );
         coop_clock::set_config_override( std::nullopt );
         coop_clock::reset();
+        coop_mode::reset();
         clear_map();
         g->safe_mode = old_safe_mode;
         g->mon_info_update();
@@ -320,13 +332,15 @@ TEST_CASE( "coop_p15_protocol_v2_round_trip_and_validation", "[coop_p15]" )
     bad_reason[6] = max_result_reason + 1;
     CHECK_FALSE( decode_input_result( bad_reason ) );
     bytes bad_action = encode( in );
-    bad_action[5] = max_input_action + 1;
+    bad_action[9] = max_input_action + 1;   // type, seq (4), epoch (4), action
     CHECK_FALSE( decode_input( bad_action ) );
     hello_msg h = make_hello( "x", 0x80 );
     CHECK_FALSE( decode_hello( encode( h ) ) );
     // A view whose size does not match its dimensions is malformed.
     bytes good_state = encode( s );
-    good_state[good_state.size() - 2 - 9 - 1] = 4;  // view_h
+    // view_h: before view_h come the view string (2 + 9 bytes) and the
+    // P1-6c mode fields (16 bytes).
+    good_state[good_state.size() - 16 - 2 - 9 - 1] = 4;
     CHECK_FALSE( decode_state( good_state ) );
     s.monsters[0].target_slot = 5;
     CHECK_FALSE( decode_state( encode( s ) ) );

@@ -336,6 +336,8 @@ class game
         // when force_redraw is true, redraw all panel instead of just animated panels
         // mostly used after UI updates
         void draw_panels( bool force_draw = false );
+        // Co-op P1-6c: the shared pause / combat mode indicator.
+        void draw_coop_indicator();
         /**
          * Returns the location where the indicator should go relative to the reality bubble,
          * or nothing to indicate no indicator should be drawn.

@@ -120,6 +120,12 @@ class host_session
         // receives client input, lets remote players with moves act, and
         // sends results and changed states. Per-tick limits are untouched.
         void poll_between_ticks();
+        // P1-6c: called while the host's game waits in any screen (menu,
+        // query). After the scheduler's pause threshold without returning to
+        // the game, the session pauses the world for everyone and keeps the
+        // network running: inputs are answered "paused", other messages wait
+        // until the game continues.
+        void background_poll();
 
         int connected_clients() const;
         bool slot_reserved( int slot ) const;
@@ -167,6 +173,13 @@ class host_session
             uint64_t ui_answers = 0;
             uint64_t pump_in_us = 0;
             uint64_t pump_out_us = 0;
+            // P1-6c
+            uint64_t inputs_paused = 0;     // answered "paused" (never executed)
+            uint64_t inputs_old_epoch = 0;  // refused: sent before a transition
+            uint64_t pauses = 0;
+            uint64_t pause_polls = 0;
+            uint64_t mode_requests = 0;
+            uint64_t settings_received = 0;
         };
         const stats &get_stats() const;
 
@@ -191,6 +204,8 @@ class bot_client
         bool send_pickup( int dx, int dy, const std::string &item = std::string() );
         bool send_open( int dx, int dy );
         bool send_close( int dx, int dy );
+        // P1-6c
+        bool send_settings( const coop_net::settings_msg &s );
         bool send_action( coop_net::input_action a, int dx, int dy,
                           const std::string &item = std::string() );
         // Inputs sent whose result has not arrived yet.
@@ -211,6 +226,10 @@ class bot_client
         int slot = 0;
         int32_t character_id = 0;
         std::string token;
+        // The host epoch from the last welcome or state; stamped on inputs
+        // unless `epoch_override` is set (tests of stale inputs).
+        uint32_t epoch = 0;
+        std::optional<uint32_t> epoch_override;
         bool rejected = false;
         bool disconnected = false;
         std::string reject_reason;
@@ -241,6 +260,9 @@ class bot_client
 // address (default 127.0.0.1; 0.0.0.0 for LAN tests). CATA_COOP_INFO=<file>
 // writes the port, build id and content hash a client needs for the handshake.
 void env_host_poll();
+// P1-6c: the game ended (quit, death): stop hosting, so nothing runs while no
+// game is loaded. Loading a game hosts again.
+void env_host_end();
 // The session started by env_host_poll(), or nullptr.
 host_session *env_host();
 
