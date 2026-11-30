@@ -42,6 +42,9 @@
 #include "bodypart.h"
 #include "event.h"
 #include "event_bus.h"
+#include "effect_on_condition.h"
+#include "condition.h"
+#include "json_loader.h"
 #include "options_helpers.h"
 #include "player_helpers.h"
 #include "point.h"
@@ -1000,4 +1003,42 @@ TEST_CASE( "coop_p16c_clients_are_told_when_the_host_dies", "[coop_p16c]" )
             return l.text.find( "(the host) has died" ) != std::string::npos;
         } ) );
     }
+}
+
+// A character killed directly (npc::die() while its HP are above zero) dies
+// even when PREVENT_DEATH hooks are loaded: they are offered only to a body
+// in a dead state, as for the vanilla avatar. (Windows CI found this through
+// test order: an earlier test leaves such a hook loaded.)
+TEST_CASE( "coop_p16c_direct_kill_is_not_cancelled_by_death_prevention_hooks", "[coop_p16c]" )
+{
+    // A PREVENT_DEATH hook that never applies to this player.
+    JsonValue jv = json_loader::from_string( R"({ "id": "coop_p16c_never_revive",
+        "eoc_type": "PREVENT_DEATH",
+        "condition": { "math": [ "u_coop_p16c_never_revive == 1" ] },
+        "effect": [ "u_prevent_death" ] })" );
+    effect_on_conditions::load_inline_eoc( jv, "coop_combat_test" );
+    finalize_conditions();
+    combat_fixture fx;
+    fx.start( 3, hello_want_map );
+    Character &p2 = fx.player( 2 );
+    p2.toggle_trait( trait_DEBUG_NODMG );
+    monster &z = fx.zombie_near( 2 );
+    combat_fixture::hold( z );
+    p2.apply_damage( &z, bodypart_id( "torso" ), 3 );
+    fx.turn();
+    fx.bot( 2 ).logs.clear();
+    fx.bot( 3 ).logs.clear();
+    REQUIRE_FALSE( p2.is_dead_state() );
+    p2.die( &get_map(), &z );
+    fx.turn();
+    CHECK( coop_players::get_life_state( 2 ) == coop_players::life_state::dead );
+    const auto has = []( const std::vector<log_msg> &logs, const std::string & part ) {
+        return std::any_of( logs.begin(), logs.end(), [&]( const log_msg & l ) {
+            return l.text.find( part ) != std::string::npos;
+        } );
+    };
+    CHECK( has( fx.bot( 2 ).logs, "You were killed by" ) );
+    CHECK( has( fx.bot( 3 ).logs, "was killed by" ) );
+    REQUIRE( fx.bot( 2 ).state_of( 2 ) );
+    CHECK_FALSE( fx.bot( 2 ).state_of( 2 )->alive );
 }

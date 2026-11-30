@@ -183,6 +183,19 @@ The host's redraw rate is the known cost of the 16 ms input polling while hostin
 
 ---
 
+## 4a. Windows CI finding: a direct kill could be cancelled (fixed)
+
+- **Symptom.** Windows CI (run 46428248778, `--order lex`, random seed) failed `coop_p16c_client_is_told_about_attacks_and_death`: no death messages, and `alive` still true.
+  - The two "dies!" lines in that log come from the fixture's map cleanup after the test, not from the test itself.
+- **Not Windows-specific.** It reproduced on Linux with the same seed and order. Bisecting the run order: it fails whenever `coop_p13_remote_death_does_not_end_the_session` ran before it, with any seed.
+- **Root cause** (co-op code from P1-3, `coop_events::on_player_character_dying()`, called at the start of `npc::die()`):
+  1. It ran every loaded `PREVENT_DEATH` hook and then treated "the character is not in a dead state" as "saved".
+  2. A character killed directly (`npc::die()` while its HP are above zero) was never in a dead state, so any loaded hook, even one whose condition is false, cancelled the death: no death event, no dead state, no messages.
+  3. The earlier P1-3 test loads such a hook, and it stays loaded for the rest of the run.
+  4. Deaths through zero HP (ordinary combat) were not affected.
+- **Fix:** as for the vanilla avatar (`game::is_game_over()`), death prevention is offered only to a body in a dead state. A direct kill marks the player dead and continues.
+- **Regression test:** `coop_p16c_direct_kill_is_not_cancelled_by_death_prevention_hooks` loads a non-matching `PREVENT_DEATH` hook itself. It fails without the fix and passes with it. The original test's assertions are unchanged.
+
 ## 5. Remaining limitations
 
 - **Vehicles are still not sent.** Local vehicles are removed and nothing is shown in their place. Vehicle sync (stability audit V1) remains a separate task.

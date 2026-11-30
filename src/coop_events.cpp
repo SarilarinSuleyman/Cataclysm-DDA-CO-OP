@@ -436,6 +436,17 @@ bool on_player_character_dying( npc &who, Creature *killer )
         return false;
     }
     stats &st = mutable_stats();
+    // As for the avatar in vanilla (game::is_game_over()), death prevention
+    // is offered only to a character whose body is in a dead state. A
+    // character killed directly (npc::die() while its HP are above zero)
+    // dies: "still alive after the hooks" means nothing for it, and must not
+    // be read as "saved" (P1-6c follow-up: any loaded PREVENT_DEATH hook used
+    // to cancel such a death, without a death event or a dead state).
+    if( !who.is_dead_state() ) {
+        coop_players::mark_dead( who.getID() );
+        ++st.deaths;
+        return false;
+    }
     const event_cache &c = current_cache();
     st.skipped_world += c.prevent_death_world;
     const std::vector<effect_on_condition_id> ids = c.prevent_death;
