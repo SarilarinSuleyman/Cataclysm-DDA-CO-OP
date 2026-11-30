@@ -136,7 +136,10 @@ class tcp_client_transport : public transport
 // (real time / combat), the pause flag and the epoch; inputs carry the epoch
 // the client saw; combat requests and "ignore enemy" are inputs; a settings
 // message carries the player's Safe Mode settings.
-constexpr uint16_t protocol_version = 4;
+// Version 5 (P1-6c follow-up): weather in the state; appearance, overmap and
+// log messages (the client shows the host's characters, place and weather
+// and the host's combat and death messages instead of its own).
+constexpr uint16_t protocol_version = 5;
 // Upper bound for one frame; larger frames are malformed.
 constexpr size_t max_frame_size = 64 * 1024;
 
@@ -154,6 +157,9 @@ enum class msg_type : uint8_t {
     state = 23,
     ui_request = 24,
     map_chunk = 25,
+    appearance = 26,
+    overmap = 27,
+    log = 28,
 };
 
 // Every action that targets a tile names it as a direction (dx, dy in -1..1)
@@ -330,6 +336,47 @@ struct state_msg {
     uint16_t safe_rounds = 0;
     uint16_t exit_rounds = 50;
     uint8_t waiting = 0;        // bit n = slot n still has to act this round
+    // P1-6c follow-up: the host's weather (the client never computes its own).
+    std::string weather;        // weather_type id
+    int32_t temperature_mk = 0; // outdoor air temperature, millikelvin
+    int32_t windspeed = 0;
+    int32_t winddirection = 0;
+    int32_t humidity = 0;
+    int32_t pressure = 0;
+};
+
+// How a player character looks (host -> every client): what the tileset
+// draws a character from.
+struct appearance_msg {
+    uint8_t slot = 0;
+    std::string name;
+    bool male = false;
+    std::vector<std::string> traits;    // "trait" or "trait|variant"
+    std::vector<std::string> worn;      // "item type" or "item type|variant"
+    std::string wielded;                // item type, empty = nothing
+    // What the tileset draws over the character, in drawing order, exactly
+    // as the host computes it (Character::get_overlay_ids()): effects,
+    // mutations, bionics, worn and wielded items. "id" or "id|variant".
+    std::vector<std::string> overlays;
+};
+constexpr size_t max_overlays = 256;
+
+// Overmap terrain around the recipient (the sidebar's place and minimap).
+struct overmap_msg {
+    int32_t x = 0;              // centre, absolute overmap terrain coordinates
+    int32_t y = 0;
+    int32_t z = 0;
+    uint8_t radius = 0;         // (2 * radius + 1)^2 cells, row-major
+    std::vector<std::string> ids;   // distinct oter ids used by the cells
+    std::vector<uint8_t> cells;     // index into ids
+    std::vector<uint8_t> seen;      // om_vision_level per cell
+};
+constexpr uint8_t max_overmap_radius = 3;
+
+// A message for the recipient's message log (host -> client).
+struct log_msg {
+    uint8_t kind = 0;           // 0 info, 1 good, 2 bad, 3 warning
+    std::string text;
 };
 
 // P1-6c: a player's Safe Mode settings (client -> host). The host evaluates
@@ -427,6 +474,9 @@ bytes encode( const ui_request_msg &m );
 bytes encode( const ui_answer_msg &m );
 bytes encode( const map_chunk_msg &m );
 bytes encode( const settings_msg &m );
+bytes encode( const appearance_msg &m );
+bytes encode( const overmap_msg &m );
+bytes encode( const log_msg &m );
 bytes encode_bye();
 
 // Type of a frame, or nullopt when the frame is empty or of unknown type.
@@ -443,6 +493,9 @@ std::optional<ui_request_msg> decode_ui_request( const bytes &frame );
 std::optional<ui_answer_msg> decode_ui_answer( const bytes &frame );
 std::optional<map_chunk_msg> decode_map_chunk( const bytes &frame );
 std::optional<settings_msg> decode_settings( const bytes &frame );
+std::optional<appearance_msg> decode_appearance( const bytes &frame );
+std::optional<overmap_msg> decode_overmap( const bytes &frame );
+std::optional<log_msg> decode_log( const bytes &frame );
 
 } // namespace coop_net
 

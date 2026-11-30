@@ -946,6 +946,65 @@ bytes encode( const state_msg &m )
     w.u16( m.safe_rounds );
     w.u16( m.exit_rounds );
     w.u8( m.waiting );
+    w.str( m.weather );
+    w.i32( m.temperature_mk );
+    w.i32( m.windspeed );
+    w.i32( m.winddirection );
+    w.i32( m.humidity );
+    w.i32( m.pressure );
+    return w.b;
+}
+
+bytes encode( const appearance_msg &m )
+{
+    writer w( msg_type::appearance );
+    w.u8( m.slot );
+    w.str( m.name );
+    w.boolean( m.male );
+    for( const std::vector<std::string> *list : {
+             &m.traits, &m.worn
+         } ) {
+        const size_t n = std::min( list->size(), max_list );
+        w.u8( static_cast<uint8_t>( n ) );
+        for( size_t i = 0; i < n; ++i ) {
+            w.str( ( *list )[i] );
+        }
+    }
+    w.str( m.wielded );
+    const size_t no = std::min( m.overlays.size(), max_overlays );
+    w.u16( static_cast<uint16_t>( no ) );
+    for( size_t i = 0; i < no; ++i ) {
+        w.str( m.overlays[i] );
+    }
+    return w.b;
+}
+
+bytes encode( const overmap_msg &m )
+{
+    writer w( msg_type::overmap );
+    w.i32( m.x );
+    w.i32( m.y );
+    w.i32( m.z );
+    w.u8( m.radius );
+    const size_t n = std::min( m.ids.size(), max_list );
+    w.u8( static_cast<uint8_t>( n ) );
+    for( size_t i = 0; i < n; ++i ) {
+        w.str( m.ids[i] );
+    }
+    const size_t cells = std::min( m.cells.size(), max_list );
+    w.u8( static_cast<uint8_t>( cells ) );
+    for( size_t i = 0; i < cells; ++i ) {
+        w.u8( m.cells[i] );
+        w.u8( i < m.seen.size() ? m.seen[i] : 0 );
+    }
+    return w.b;
+}
+
+bytes encode( const log_msg &m )
+{
+    writer w( msg_type::log );
+    w.u8( m.kind );
+    w.str( m.text );
     return w.b;
 }
 
@@ -1009,6 +1068,9 @@ std::optional<msg_type> peek_type( const bytes &frame )
         case msg_type::state:
         case msg_type::ui_request:
         case msg_type::map_chunk:
+        case msg_type::appearance:
+        case msg_type::overmap:
+        case msg_type::log:
             return static_cast<msg_type>( frame[0] );
     }
     return std::nullopt;
@@ -1181,7 +1243,90 @@ std::optional<state_msg> decode_state( const bytes &frame )
     m.safe_rounds = r.u16();
     m.exit_rounds = r.u16();
     m.waiting = r.u8();
+    m.weather = r.str();
+    m.temperature_mk = r.i32();
+    m.windspeed = r.i32();
+    m.winddirection = r.i32();
+    m.humidity = r.i32();
+    m.pressure = r.i32();
     if( !r.done() || m.mode > 1 || m.origin > 2 ) {
+        return std::nullopt;
+    }
+    return m;
+}
+
+std::optional<appearance_msg> decode_appearance( const bytes &frame )
+{
+    reader r( frame, msg_type::appearance );
+    appearance_msg m;
+    m.slot = r.u8();
+    m.name = r.str();
+    m.male = r.boolean();
+    for( std::vector<std::string> *list : {
+             &m.traits, &m.worn
+         } ) {
+        const size_t n = r.u8();
+        if( n > max_list ) {
+            return std::nullopt;
+        }
+        for( size_t i = 0; i < n && r.ok; ++i ) {
+            list->push_back( r.str() );
+        }
+    }
+    m.wielded = r.str();
+    const size_t no = r.u16();
+    if( no > max_overlays ) {
+        return std::nullopt;
+    }
+    for( size_t i = 0; i < no && r.ok; ++i ) {
+        m.overlays.push_back( r.str() );
+    }
+    if( !r.done() || m.slot < 1 || m.slot > 4 ) {
+        return std::nullopt;
+    }
+    return m;
+}
+
+std::optional<overmap_msg> decode_overmap( const bytes &frame )
+{
+    reader r( frame, msg_type::overmap );
+    overmap_msg m;
+    m.x = r.i32();
+    m.y = r.i32();
+    m.z = r.i32();
+    m.radius = r.u8();
+    const size_t n = r.u8();
+    if( n > max_list || m.radius > max_overmap_radius ) {
+        return std::nullopt;
+    }
+    for( size_t i = 0; i < n && r.ok; ++i ) {
+        m.ids.push_back( r.str() );
+    }
+    const size_t cells = r.u8();
+    const size_t side = 2 * static_cast<size_t>( m.radius ) + 1;
+    if( cells != side * side ) {
+        return std::nullopt;
+    }
+    for( size_t i = 0; i < cells && r.ok; ++i ) {
+        m.cells.push_back( r.u8() );
+        m.seen.push_back( r.u8() );
+        if( m.cells.back() >= m.ids.size() ) {
+            return std::nullopt;
+        }
+    }
+    if( !r.done() ) {
+        return std::nullopt;
+    }
+    return m;
+}
+
+std::optional<log_msg> decode_log( const bytes &frame )
+{
+    reader r( frame, msg_type::log );
+    log_msg m;
+    m.kind = r.u8();
+    m.text = r.str();
+    if( !r.done() || m.kind > 3 ) {
         return std::nullopt;
     }
     return m;

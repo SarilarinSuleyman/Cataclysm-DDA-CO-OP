@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -19,6 +20,7 @@
 #include "calendar.h"
 #include "cata_catch.h"
 #include "character.h"
+#include "coop_client.h"
 #include "coop_clock.h"
 #include "coop_events.h"
 #include "coop_mode.h"
@@ -34,6 +36,12 @@
 #include "map_helpers_tests.h"
 #include "monster.h"
 #include "npc.h"
+#include "overmapbuffer.h"
+#include "weather.h"
+#include "item.h"
+#include "bodypart.h"
+#include "event.h"
+#include "event_bus.h"
 #include "options_helpers.h"
 #include "player_helpers.h"
 #include "point.h"
@@ -71,20 +79,34 @@ class scripted_host : public coop_clock::intent_provider
 {
     public:
         bool silent = false;
+        // Called whenever the scheduler asks the host for an action.
+        std::function<void()> on_act;
+        // A long action (for example a tired character's slow action): the
+        // next action costs this many moves instead of ending the round.
+        int long_action = 0;
         int acted = 0;
         coop_clock::action_result act( avatar &u ) override {
+            if( on_act ) {
+                on_act();
+            }
             if( silent || !coop_mode::in_combat() ) {
                 return coop_clock::action_result::idle;
             }
-            u.pause();
+            if( long_action > 0 ) {
+                u.mod_moves( -long_action );
+                long_action = 0;
+            } else {
+                u.pause();
+            }
             ++acted;
             return coop_clock::action_result::acted;
         }
 };
 
-hello_msg make_hello( const std::string &name )
+hello_msg make_hello( const std::string &name, uint8_t flags = 0 )
 {
     hello_msg h;
+    h.flags = flags;
     h.build = coop_session::local_build_id();
     h.content_hash = coop_session::local_content_hash();
     h.name = name;
@@ -187,12 +209,12 @@ struct combat_fixture {
     }
 
     // Host plus (players - 1) remote players, all connected and welcomed.
-    void start( int players ) {
+    void start( int players, uint8_t flags = 0 ) {
         host = std::make_unique<host_session>( hub.host(), cfg );
         host->start();
         for( int i = 2; i <= players; ++i ) {
             bots.push_back( std::make_unique<bot_client>( hub.connect_client(),
-                            make_hello( "p" + std::to_string( i ) ) ) );
+                            make_hello( "p" + std::to_string( i ), flags ) ) );
         }
         for( int t = 0; t < 4; ++t ) {
             turn();
@@ -714,7 +736,7 @@ TEST_CASE( "coop_p16c_disconnected_player_never_blocks_a_round", "[coop_p16c]" )
     CHECK( fx.time.now() - t0 < ms( 100 ) );
 }
 
-TEST_CASE( "coop_p16c_only_threatened_players_are_waited_for", "[coop_p16c]" )
+TEST_CASE( "coop_p16c_every_player_who_can_act_is_waited_for", "[coop_p16c]" )
 {
     combat_fixture fx;
     fx.start( 3 );
@@ -722,17 +744,23 @@ TEST_CASE( "coop_p16c_only_threatened_players_are_waited_for", "[coop_p16c]" )
     combat_fixture::hold( z );
     fx.turn();
     REQUIRE( coop_mode::in_combat() );
-    // Player 3 is not threatened and does nothing: the round does not wait
-    // for them. Player 2 is threatened and acts.
+    REQUIRE_FALSE( coop_mode::threatened( 3 ) );
+    // Everybody acts: no waiting.
     const coop_clock::time_point t0 = fx.time.now();
     for( int r = 0; r < 3; ++r ) {
-        fx.turn( { 3 } );
+        fx.turn();
     }
     CHECK( fx.time.now() - t0 < ms( 100 ) );
-    // Player 2 threatened and silent: the round waits for them.
+    // Player 3 is far from the threat but able to act: the round still gives
+    // them their time (06 §9.1), it does not resolve without them.
     const coop_clock::time_point t1 = fx.time.now();
-    fx.turn( { 2 } );
+    fx.turn( { 3 } );
     CHECK( fx.time.now() - t1 >= ms( 30000 ) );
+    // A player paying off a long action is not waited for.
+    fx.player( 3 ).set_moves( -1000 );
+    const coop_clock::time_point t2 = fx.time.now();
+    fx.turn( { 3 } );
+    CHECK( fx.time.now() - t2 < ms( 100 ) );
 }
 
 TEST_CASE( "coop_p16c_no_extra_moves_after_combat", "[coop_p16c]" )
@@ -749,4 +777,227 @@ TEST_CASE( "coop_p16c_no_extra_moves_after_combat", "[coop_p16c]" )
     CHECK( get_avatar().get_moves() <= get_avatar().get_speed() );
     fx.turn();
     CHECK_FALSE( coop_mode::in_combat() );
+}
+
+// ---- P1-6c follow-up: one player's long action or repeated passing must
+// not lock another player out of the shared rounds ----
+TEST_CASE( "coop_p16c_long_host_action_does_not_lock_out_the_client", "[coop_p16c]" )
+{
+    combat_fixture fx;
+    fx.start( 2 );
+    // Only the host is threatened; the client is far away.
+    monster &z = fx.zombie_near( 1 );
+    combat_fixture::hold( z );
+    fx.turn();
+    REQUIRE( coop_mode::in_combat() );
+    REQUIRE( coop_mode::threatened( 1 ) );
+    REQUIRE_FALSE( coop_mode::threatened( 2 ) );
+    fx.turn();
+    // The host starts an action costing seven rounds of moves.
+    fx.host_input.long_action = 700;
+    fx.turn();
+    REQUIRE( get_avatar().get_moves() < -400 );
+    // While the host pays that off, every round still waits for the client:
+    // a client that has not acted yet is given its full time to act.
+    for( int r = 0; r < 4; ++r ) {
+        CAPTURE( r );
+        const coop_clock::time_point t0 = fx.time.now();
+        fx.turn( { 2 } );
+        CHECK( fx.time.now() - t0 >= ms( 5000 ) );
+    }
+    // And when the client acts, it acts once in each of those rounds.
+    Character &p2 = fx.player( 2 );
+    for( int r = 0; r < 2; ++r ) {
+        const tripoint_abs_ms before = p2.pos_abs();
+        fx.pump();
+        fx.bot( 2 ).send_move( 0, ( r % 2 == 0 ) ? 1 : -1 );
+        g->do_turn();
+        fx.pump();
+        CHECK( p2.pos_abs() != before );
+    }
+}
+
+TEST_CASE( "coop_p16c_repeated_host_passing_waits_for_the_client", "[coop_p16c]" )
+{
+    combat_fixture fx;
+    fx.start( 2 );
+    monster &z = fx.zombie_near( 1 );
+    combat_fixture::hold( z );
+    fx.turn();
+    REQUIRE( coop_mode::in_combat() );
+    fx.turn();
+    // The host ends its round at once, every round; the client has not acted.
+    const uint32_t round0 = coop_mode::round();
+    const coop_clock::time_point t0 = fx.time.now();
+    fx.turn( { 2 } );
+    // One host pass is one round, and that round waited for the client.
+    CHECK( coop_mode::round() == round0 + 1 );
+    CHECK( fx.time.now() - t0 >= ms( 5000 ) );
+}
+
+// ---- P1-6c follow-up: the client shows the host's world ----
+
+TEST_CASE( "coop_p16c_client_clock_shows_the_hosts_turn_during_the_turn", "[coop_p16c]" )
+{
+    for( const int players : {
+             2, 4
+         } ) {
+        CAPTURE( players );
+        combat_fixture fx;
+        fx.start( players, hello_want_map );
+        int checks = 0;
+        int behind = 0;
+        // While the host's turn runs (the scheduler asks the host for an
+        // action), every client already has that turn.
+        fx.host_input.on_act = [&]() {
+            fx.pump();
+            for( std::unique_ptr<bot_client> &b : fx.bots ) {
+                REQUIRE( b->last_state );
+                ++checks;
+                if( b->last_state->turn != to_turns<int64_t>( calendar::turn - calendar::turn_zero ) ) {
+                    ++behind;
+                }
+            }
+        };
+        for( int t = 0; t < 10; ++t ) {
+            get_avatar().set_moves( 0 );
+            fx.turn();
+        }
+        fx.host_input.on_act = nullptr;
+        CHECK( checks > 0 );
+        CHECK( behind == 0 );
+    }
+}
+
+TEST_CASE( "coop_p16c_client_gets_hosts_place_weather_and_appearance", "[coop_p16c]" )
+{
+    for( const int players : {
+             2, 4
+         } ) {
+        CAPTURE( players );
+        combat_fixture fx;
+        fx.start( players, hello_want_map );
+        // Make the host's character distinctive: a hat and a wielded item.
+        item hat( itype_id( "hat_ball" ) );
+        get_avatar().wear_item( hat, false );
+        get_avatar().set_wielded_item( item( itype_id( "knife_hunting" ) ) );
+        fx.turn();
+        fx.turn();
+        const weather_manager &w = get_weather();
+        for( std::unique_ptr<bot_client> &b : fx.bots ) {
+            CAPTURE( b->slot );
+            // Weather.
+            REQUIRE( b->last_state );
+            CHECK( b->last_state->weather == w.weather_id.str() );
+            CHECK( b->last_state->temperature_mk ==
+                   static_cast<int32_t>( units::to_kelvin( w.temperature ) * 1000.0f ) );
+            CHECK( b->last_state->windspeed == w.windspeed );
+            // Place: the overmap around this player is the host's.
+            REQUIRE( b->last_overmap );
+            const tripoint_abs_omt omt = fx.player( b->slot ).pos_abs_omt();
+            CHECK( b->last_overmap->x == omt.x() );
+            CHECK( b->last_overmap->y == omt.y() );
+            const overmap_msg &om = *b->last_overmap;
+            const size_t centre = om.cells.size() / 2;
+            CHECK( om.ids[om.cells[centre]] == overmap_buffer.ter( omt ).id().str() );
+            // Every player's appearance, and applying it gives the same
+            // tileset overlays (what the screen draws) as the host's character.
+            for( int slot = 1; slot <= players; ++slot ) {
+                CAPTURE( slot );
+                REQUIRE( b->looks.count( slot ) );
+                const appearance_msg &a = b->looks.at( slot );
+                const Character &truth = fx.player( slot );
+                CHECK( a.male == truth.male );
+                npc &copy = spawn_npc( get_avatar().pos_bub().xy() + point_rel_ms( -20, 3 * slot ),
+                                       "test_talker" );
+                coop_client::apply_look_for_tests( copy, a );
+                CHECK( copy.male == truth.male );
+                const auto overlays = []( const Character & c ) {
+                    std::string out;
+                    for( const auto &o : c.get_overlay_ids() ) {
+                        out += o.first + ( o.second.empty() ? "" : "/" + o.second ) + " ";
+                    }
+                    return out;
+                };
+                CHECK( overlays( copy ) == overlays( truth ) );
+            }
+            const appearance_msg &host_look = b->looks.at( 1 );
+            CHECK( std::any_of( host_look.worn.begin(), host_look.worn.end(), []( const std::string & w ) {
+                return w.rfind( "hat_ball", 0 ) == 0;   // "hat_ball" or "hat_ball|variant"
+            } ) );
+            CHECK( host_look.wielded == "knife_hunting" );
+        }
+    }
+}
+
+TEST_CASE( "coop_p16c_client_is_told_about_attacks_and_death", "[coop_p16c]" )
+{
+    combat_fixture fx;
+    fx.start( 3, hello_want_map );
+    Character &p2 = fx.player( 2 );
+    p2.toggle_trait( trait_DEBUG_NODMG );   // this player can be hurt
+    monster &z = fx.zombie_near( 2 );
+    combat_fixture::hold( z );
+    fx.bot( 2 ).logs.clear();
+    fx.bot( 3 ).logs.clear();
+    // An authoritative hit by the zombie on the host.
+    p2.apply_damage( &z, bodypart_id( "torso" ), 7 );
+    fx.turn();
+    const auto has = []( const std::vector<log_msg> &logs, const std::string & part ) {
+        return std::any_of( logs.begin(), logs.end(), [&]( const log_msg & l ) {
+            return l.text.find( part ) != std::string::npos;
+        } );
+    };
+    CHECK( has( fx.bot( 2 ).logs, "hits your" ) );
+    CHECK( has( fx.bot( 2 ).logs, "7 damage" ) );
+    // The death, from the host, with the killer.
+    p2.die( &get_map(), &z );
+    fx.turn();
+    CHECK( has( fx.bot( 2 ).logs, "You were killed by" ) );
+    CHECK( has( fx.bot( 3 ).logs, "was killed by" ) );
+    REQUIRE( fx.bot( 2 ).state_of( 2 ) );
+    CHECK_FALSE( fx.bot( 2 ).state_of( 2 )->alive );
+}
+
+TEST_CASE( "coop_p16c_ground_item_pickup_stays_synchronized", "[coop_p16c]" )
+{
+    combat_fixture fx;
+    fx.start( 2, hello_want_map );
+    map &here = get_map();
+    const tripoint_bub_ms spot = get_avatar().pos_bub() + point_rel_ms( 1, 1 );
+    here.add_item( spot, item( itype_id( "rock" ) ) );
+    fx.turn();
+    fx.turn();
+    const tripoint_abs_sm sm = project_to<coords::sm>( here.get_abs( spot ) );
+    const auto item_on_client = [&]() {
+        const auto it = fx.bot( 2 ).chunks.find( std::make_tuple( sm.x(), sm.y(), sm.z() ) );
+        REQUIRE( it != fx.bot( 2 ).chunks.end() );
+        const tripoint_abs_ms origin = project_to<coords::ms>( sm );
+        const tripoint_rel_ms d = here.get_abs( spot ) - origin;
+        return it->second.tiles[d.y() * chunk_size + d.x()].item != 0;
+    };
+    CHECK( item_on_client() );
+    // The host picks it up: gone on the client after the next update.
+    get_avatar().i_add( here.i_at( spot ).only_item() );
+    here.i_clear( spot );
+    fx.turn();
+    CHECK_FALSE( item_on_client() );
+}
+
+TEST_CASE( "coop_p16c_clients_are_told_when_the_host_dies", "[coop_p16c]" )
+{
+    combat_fixture fx;
+    fx.start( 4, hello_want_map );
+    for( std::unique_ptr<bot_client> &b : fx.bots ) {
+        b->logs.clear();
+    }
+    // The event vanilla sends when the avatar dies (game::is_game_over()).
+    get_event_bus().send<event_type::character_dies>( get_avatar().getID() );
+    fx.pump();
+    for( std::unique_ptr<bot_client> &b : fx.bots ) {
+        CAPTURE( b->slot );
+        CHECK( std::any_of( b->logs.begin(), b->logs.end(), []( const log_msg & l ) {
+            return l.text.find( "(the host) has died" ) != std::string::npos;
+        } ) );
+    }
 }

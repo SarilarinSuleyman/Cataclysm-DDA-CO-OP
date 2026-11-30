@@ -32,6 +32,7 @@
 #include "city.h"
 #include "clone_ptr.h"
 #include "color.h"
+#include "coop_client.h"
 #include "coordinates.h"
 #include "craft_reservation.h"
 #include "creature_tracker.h"
@@ -2915,6 +2916,11 @@ bool Character::can_use( const item &it, const item &context ) const
 
 std::vector<std::pair<std::string, std::string>> Character::get_overlay_ids() const
 {
+    // Co-op client: a player character is drawn exactly as the host draws it.
+    if( const std::vector<std::pair<std::string, std::string>> *host = coop_client::overlays_for(
+                *this ) ) {
+        return *host;
+    }
     std::vector<std::pair<std::string, std::string>> rval;
     std::multimap<int, std::pair<std::string, std::string>> mutation_sorting;
     int order;

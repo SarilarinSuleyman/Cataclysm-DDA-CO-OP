@@ -29,6 +29,7 @@
 #include "clzones.h"
 #include "common_types.h"
 #include "computer.h"
+#include "coop_mode.h"
 #include "condition.h"
 #include "coordinates.h"
 #include "creature.h"
@@ -210,6 +211,35 @@ void map::generate( const tripoint_abs_omt &p, const time_point &when, bool save
         }
     }
 
+    const auto store_results = [&]() {
+        if( save_results ) {
+            for( int gridx = 0; gridx < my_MAPSIZE; gridx++ ) {
+                for( int gridy = 0; gridy < my_MAPSIZE; gridy++ ) {
+                    for( int gridz = -OVERMAP_DEPTH; gridz <= OVERMAP_HEIGHT; gridz++ ) {
+                        const tripoint_rel_sm pos( gridx, gridy, gridz );
+                        const size_t grid_pos = get_nonant( pos );
+                        if( !generated.at( grid_pos ) ) {
+                            if( gridx <= 1 && gridy <= 1 ) {
+                                saven( { gridx, gridy, gridz } );
+                            } else {
+                                delete getsubmap( grid_pos );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        set_abs_sub( p_sm_base );
+    };
+    // Co-op client: the world is the host's. The client never generates its
+    // own terrain, buildings, items, vehicles or creatures; submaps stay blank
+    // (apart from uniform terrain such as open air) until the host's map data
+    // arrives.
+    if( coop_mode::client_process() ) {
+        store_results();
+        return;
+    }
+
     std::vector<submap *> saved_overlay;
     saved_overlay.reserve( 4 );
     for( size_t index = 0; index <= 3; index++ ) {
@@ -389,25 +419,7 @@ void map::generate( const tripoint_abs_omt &p, const time_point &when, bool save
         }
     }
 
-    if( save_results ) {
-        for( int gridx = 0; gridx < my_MAPSIZE; gridx++ ) {
-            for( int gridy = 0; gridy < my_MAPSIZE; gridy++ ) {
-                for( int gridz = -OVERMAP_DEPTH; gridz <= OVERMAP_HEIGHT; gridz++ ) {
-                    const tripoint_rel_sm pos( gridx, gridy, gridz );
-                    const size_t grid_pos = get_nonant( pos );
-                    if( !generated.at( grid_pos ) ) {
-                        if( gridx <= 1 && gridy <= 1 ) {
-                            saven( { gridx, gridy, gridz } );
-                        } else {
-                            delete getsubmap( grid_pos );
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    set_abs_sub( p_sm_base );
+    store_results();
 }
 
 namespace

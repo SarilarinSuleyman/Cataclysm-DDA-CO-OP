@@ -340,7 +340,8 @@ TEST_CASE( "coop_p15_protocol_v2_round_trip_and_validation", "[coop_p15]" )
     bytes good_state = encode( s );
     // view_h: before view_h come the view string (2 + 9 bytes) and the
     // P1-6c mode fields (16 bytes).
-    good_state[good_state.size() - 16 - 2 - 9 - 1] = 4;
+    // and the weather fields (empty id 2 + 5 * 4 = 22 bytes).
+    good_state[good_state.size() - 22 - 16 - 2 - 9 - 1] = 4;
     CHECK_FALSE( decode_state( good_state ) );
     s.monsters[0].target_slot = 5;
     CHECK_FALSE( decode_state( encode( s ) ) );

@@ -20,7 +20,13 @@
 //     validates and executes them. Nothing is simulated locally.
 // See docs/coop/P1-6_ingame_client.md.
 
+#include <string>
+#include <utility>
+#include <vector>
+
 #include "coop_net.h"
+
+class Character;
 
 namespace coop_client
 {
@@ -34,10 +40,24 @@ bool run_frame( bool &quit );
 // True while connected as a client.
 bool active();
 
+// What to draw over a character, when this client has the host's overlay
+// list for it (own avatar and player mirrors); nullptr otherwise (always in a
+// host or single-player process). Used by Character::get_overlay_ids().
+const std::vector<std::pair<std::string, std::string>> *overlays_for( const Character &c );
+
 // Writes one map chunk from the host into the local map (what the client
 // does for every chunk it receives). Returns false when that submap is not
 // in the local map. Exposed for tests.
 bool write_map_chunk( const coop_net::map_chunk_msg &chunk );
+
+// Tests: what the client does with the monster list of a state (mirrors are
+// moved or created at the host's positions), how many mirrors exist, and a
+// reset of the mirror table.
+void apply_monsters_for_tests( const coop_net::state_msg &st );
+int monster_mirror_count();
+void reset_for_tests();
+// Tests: makes `c` look like the character an appearance message describes.
+void apply_look_for_tests( Character &c, const coop_net::appearance_msg &a );
 
 } // namespace coop_client
 

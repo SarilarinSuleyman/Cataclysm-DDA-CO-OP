@@ -13,6 +13,7 @@
 #include "coop_clock.h"
 #include "coop_events.h"
 #include "coop_mode.h"
+#include "coop_trace.h"
 #include "coop_players.h"
 #include "coop_ui.h"
 #include "coordinates.h"
@@ -37,12 +38,21 @@
 #include "monster.h"
 #include "mtype.h"
 #include "npc.h"
+#include "output.h"
 #include "overmapbuffer.h"
 #include "point.h"
 #include "rng.h"
 #include "type_id.h"
 #include "visitable.h"
 #include "worldfactory.h"
+#include "event.h"
+#include "event_bus.h"
+#include "event_subscriber.h"
+#include "itype.h"
+#include "mutation.h"
+#include "omdata.h"
+#include "talker.h"
+#include "weather.h"
 
 static const efftype_id effect_no_sight( "no_sight" );
 static const faction_id faction_your_followers( "your_followers" );
@@ -148,6 +158,11 @@ struct slot_entry {
     // Hash of the last map chunk sent per submap (map-syncing clients).
     std::map<std::tuple<int, int, int>, uint64_t> sent_chunks;
     bytes last_state;           // last state frame sent
+    int64_t last_turn_sent = -1;    // game turn in that frame
+    // P1-6c follow-up: what this client already has.
+    std::map<int, uint64_t> appearance_sent;    // slot -> hash of the frame
+    std::optional<tripoint_abs_omt> omt_sent;   // centre of the last overmap patch
+    std::vector<log_msg> logs;                  // messages to send
     uint64_t ticks_since_sent = 0;
     bool dirty = true;          // must get a fresh state
 };
@@ -202,6 +217,9 @@ class host_session::impl
         // P1-6c shared pause
         bool paused_by_us = false;
         coop_clock::time_point last_contact{};
+        // P1-6c follow-up: combat and death messages for remote players.
+        std::unique_ptr<event_subscriber> listener;
+        std::map<int, std::string> last_attacker;   // slot -> who hit them last
         std::vector<transport_event> deferred;     // held while paused
 
         void handle( peer_id peer, const bytes &frame );
@@ -234,6 +252,11 @@ class host_session::impl
         void on_mode_change( bool epoch_changed );
         void flush_results();
         void handle_mode_request( slot_entry &e, const input_msg &m );
+        // P1-6c follow-up
+        appearance_msg appearance_of( int slot ) const;
+        void send_world_info( slot_entry &e, bool world_acted );
+        void log_to( int slot, uint8_t kind, const std::string &text );
+        void on_event( const cata::event &e, const std::string &source );
 
         uint32_t id_of( const shared_ptr_fast<monster> &m ) const;
         std::vector<player_state> player_states( int recipient ) const;
@@ -269,6 +292,19 @@ class net_intent_source : public coop_players::intent_source
     private:
         host_session::impl &session;
         int slot;
+};
+
+// P1-6c follow-up: the host's damage and death events become log messages
+// for the players they concern (the host remains the only source of truth).
+class log_listener : public event_subscriber
+{
+    public:
+        explicit log_listener( host_session::impl &s ) : session( s ) {}
+        void notify( const cata::event &e ) override;
+        void notify( const cata::event &e, std::unique_ptr<talker> alpha,
+                     std::unique_ptr<talker> beta ) override;
+    private:
+        host_session::impl &session;
 };
 
 // P1-3 UI requests for a remote slot become ui_request messages for that
@@ -522,6 +558,10 @@ void host_session::impl::handle_hello( peer_id peer, const hello_msg &h )
     target->want_map = ( h.flags & hello_want_map ) != 0;
     target->sent_chunks.clear();
     target->last_state.clear();
+    target->last_turn_sent = -1;
+    target->appearance_sent.clear();
+    target->omt_sent.reset();
+    target->logs.clear();
     target->dirty = true;
     peer_slot[peer] = target->slot;
     welcome_msg w;
@@ -562,6 +602,7 @@ void host_session::impl::answer( slot_entry &e, uint32_t seq, input_status statu
                                  result_reason reason )
 {
     e.results.push_back( make_result( e, seq, status, reason ) );
+    coop_trace::mark( "h_answer", e.slot, seq, static_cast<int>( status ), static_cast<int>( reason ) );
     switch( status ) {
         case input_status::invalid:
             st.inputs_invalid++;
@@ -616,6 +657,7 @@ void host_session::impl::handle_input( peer_id peer, const input_msg &m )
         return;
     }
     st.inputs_received++;
+    coop_trace::mark( "h_recv", e->slot, m.seq, static_cast<int>( m.action ), m.dx, m.dy );
     // Order of checks: replay, rate, arguments, character state, buffer.
     if( m.seq <= e->last_seq ) {
         answer( *e, m.seq, input_status::invalid, result_reason::replayed );
@@ -665,6 +707,8 @@ void host_session::impl::handle_input( peer_id peer, const input_msg &m )
 void host_session::impl::execute( slot_entry &e, npc &who, const input_msg &m )
 {
     const steady::time_point start = steady::now();
+    coop_trace::mark( "h_exec", e.slot, m.seq, static_cast<int>( m.action ), who.get_moves(),
+                      coop_mode::round() );
     map &here = get_map();
     input_result_msg r = make_result( e, m.seq, input_status::applied, result_reason::none );
     const tripoint_bub_ms from = who.pos_bub( here );
@@ -703,6 +747,8 @@ void host_session::impl::execute( slot_entry &e, npc &who, const input_msg &m )
     r.y = pos.y();
     r.z = pos.z();
     e.results.push_back( r );
+    coop_trace::mark( "h_done", e.slot, m.seq, static_cast<int>( r.status ), who.get_moves(),
+                      pos.x() * 100000LL + pos.y() );
     switch( r.status ) {
         case input_status::applied:
             st.inputs_applied++;
@@ -981,6 +1027,13 @@ state_msg host_session::impl::build_state( int slot,
         m.safe_rounds = static_cast<uint16_t>( std::clamp( v.safe_rounds, 0, 65535 ) );
         m.exit_rounds = static_cast<uint16_t>( std::clamp( v.exit_rounds, 0, 65535 ) );
         m.waiting = v.waiting;
+        const weather_manager &w = get_weather();
+        m.weather = w.weather_id.str();
+        m.temperature_mk = static_cast<int32_t>( units::to_kelvin( w.temperature ) * 1000.0f );
+        m.windspeed = w.windspeed;
+        m.winddirection = w.winddirection;
+        m.humidity = static_cast<int32_t>( w.weather_precise->humidity );
+        m.pressure = static_cast<int32_t>( w.weather_precise->pressure );
     }
     const Character *me = coop_players::find_player( slot );
     auto entry = slots.find( slot );
@@ -1253,6 +1306,8 @@ void host_session::start()
     set_input_background_hook( [this]() {
         background_poll();
     } );
+    p->listener = std::make_unique<log_listener>( *p );
+    get_event_bus().subscribe( p->listener.get() );
 }
 
 void host_session::stop()
@@ -1268,6 +1323,10 @@ void host_session::stop()
     set_input_background_hook( nullptr );
     coop_mode::set_change_hook( nullptr );
     coop_mode::set_resume_hook( nullptr );
+    if( p->listener ) {
+        get_event_bus().unsubscribe( p->listener.get() );
+        p->listener.reset();
+    }
     if( p->paused_by_us ) {
         p->paused_by_us = false;
         coop_mode::leave_pause();
@@ -1396,8 +1455,12 @@ void host_session::impl::flush_results()
                 t.send( e.peer, encode( r ) );
                 st.results_sent++;
             }
+            for( const log_msg &l : e.logs ) {
+                t.send( e.peer, encode( l ) );
+            }
         }
         e.results.clear();
+        e.logs.clear();
     }
 }
 
@@ -1461,6 +1524,164 @@ void host_session::impl::handle_mode_request( slot_entry &e, const input_msg &m 
     processed_this_tick = true;
 }
 
+void log_listener::notify( const cata::event &e )
+{
+    session.on_event( e, std::string() );
+}
+
+void log_listener::notify( const cata::event &e, std::unique_ptr<talker>,
+                           std::unique_ptr<talker> beta )
+{
+    // Only damage events name their source here. Other events carry talkers
+    // for items that may no longer exist (wearing, wielding): never touch them.
+    if( e.type() != event_type::character_takes_damage ) {
+        session.on_event( e, std::string() );
+        return;
+    }
+    // "the zombie dog" (the game's display name, with its article).
+    session.on_event( e, beta ? beta->disp_name() : std::string() );
+}
+
+void host_session::impl::log_to( int slot, uint8_t kind, const std::string &text )
+{
+    auto it = slots.find( slot );
+    if( it == slots.end() ) {
+        return;
+    }
+    log_msg m;
+    m.kind = kind;
+    m.text = text;
+    it->second.logs.push_back( m );
+    processed_this_tick = true;
+}
+
+void host_session::impl::on_event( const cata::event &e, const std::string &source )
+{
+    if( e.type() == event_type::character_takes_damage ) {
+        const int slot = coop_players::slot_of( e.get<character_id>( "character" ) );
+        const int damage = e.get<int>( "damage" );
+        if( slot <= coop_players::host_slot || damage <= 0 ) {
+            return;
+        }
+        const std::string part = body_part_name( e.get<bodypart_id>( "bodypart" ) );
+        if( !source.empty() ) {
+            last_attacker[slot] = source;
+            log_to( slot, 2, uppercase_first_letter( string_format( "%s hits your %s for %d damage.", source,
+                    part, damage ) ) );
+        } else {
+            log_to( slot, 2, string_format( "Your %s takes %d damage.", part, damage ) );
+        }
+    } else if( e.type() == event_type::character_dies ) {
+        const int slot = coop_players::slot_of( e.get<character_id>( "character" ) );
+        if( slot == coop_players::host_slot ) {
+            // The host's character: the session ends with the host's game.
+            const std::string news = string_format( "%s (the host) has died.  The session will end.",
+                                                    get_avatar().get_name() );
+            for( auto &[s, other] : slots ) {
+                log_to( s, 2, news );
+            }
+            flush_results();
+            return;
+        }
+        if( slot <= 0 ) {
+            return;
+        }
+        const Character *who = coop_players::find_player( slot );
+        const std::string name = who != nullptr ? who->get_name() : string_format( "Player %d", slot );
+        auto killer = last_attacker.find( slot );
+        log_to( slot, 2, killer != last_attacker.end() ?
+                string_format( "You were killed by %s.", killer->second ) : std::string( "You die." ) );
+        const std::string news = killer != last_attacker.end() ?
+                                 string_format( "%s (player %d) was killed by %s.", name, slot, killer->second ) :
+                                 string_format( "%s (player %d) has died.", name, slot );
+        for( auto &[s, other] : slots ) {
+            if( s != slot ) {
+                log_to( s, 2, news );
+            }
+        }
+        add_msg( m_bad, "%s", news );
+    }
+}
+
+appearance_msg host_session::impl::appearance_of( int slot ) const
+{
+    appearance_msg a;
+    a.slot = static_cast<uint8_t>( slot );
+    const Character *c = coop_players::find_player( slot );
+    if( c == nullptr ) {
+        return a;
+    }
+    a.name = c->get_name();
+    a.male = c->male;
+    for( const trait_and_var &tv : c->get_mutations_variants() ) {
+        a.traits.push_back( tv.variant.empty() ? tv.trait.str() : tv.trait.str() + "|" + tv.variant );
+    }
+    for( const item_location &it : c->get_visible_worn_items() ) {
+        const std::string type = it->typeId().str();
+        a.worn.push_back( it->has_itype_variant( false ) ? type + "|" + it->itype_variant().id : type );
+    }
+    if( const item_location w = c->get_wielded_item() ) {
+        a.wielded = w->typeId().str();
+    }
+    for( const std::pair<std::string, std::string> &o : c->get_overlay_ids() ) {
+        a.overlays.push_back( o.second.empty() ? o.first : o.first + "|" + o.second );
+    }
+    return a;
+}
+
+void host_session::impl::send_world_info( slot_entry &e, bool world_acted )
+{
+    // How every player looks, when it changed (checked once per turn).
+    if( world_acted || e.dirty ) {
+        for( const coop_players::player_info &pi : coop_players::active_players() ) {
+            if( coop_players::find_player( pi.slot ) == nullptr ) {
+                continue;
+            }
+            const bytes frame = encode( appearance_of( pi.slot ) );
+            uint64_t h = 1469598103934665603ULL;
+            for( const uint8_t b : frame ) {
+                h ^= b;
+                h *= 1099511628211ULL;
+            }
+            auto sent = e.appearance_sent.find( pi.slot );
+            if( sent == e.appearance_sent.end() || sent->second != h ) {
+                t.send( e.peer, frame );
+                e.appearance_sent[pi.slot] = h;
+            }
+        }
+    }
+    // The overmap around the recipient, when it entered another overmap tile.
+    const Character *who = coop_players::find_player( e.slot );
+    if( who == nullptr || who->is_dead_state() ) {
+        return;
+    }
+    const tripoint_abs_omt omt = who->pos_abs_omt();
+    if( e.omt_sent && *e.omt_sent == omt && !e.dirty ) {
+        return;
+    }
+    overmap_msg m;
+    m.x = omt.x();
+    m.y = omt.y();
+    m.z = omt.z();
+    m.radius = max_overmap_radius;
+    std::map<std::string, uint8_t> index;
+    for( int dy = -m.radius; dy <= m.radius; ++dy ) {
+        for( int dx = -m.radius; dx <= m.radius; ++dx ) {
+            const tripoint_abs_omt p = omt + tripoint_rel_omt( dx, dy, 0 );
+            const std::string id = overmap_buffer.ter( p ).id().str();
+            auto found = index.find( id );
+            if( found == index.end() ) {
+                found = index.emplace( id, static_cast<uint8_t>( m.ids.size() ) ).first;
+                m.ids.push_back( id );
+            }
+            m.cells.push_back( found->second );
+            m.seen.push_back( static_cast<uint8_t>( overmap_buffer.seen( p ) ) );
+        }
+    }
+    t.send( e.peer, encode( m ) );
+    e.omt_sent = omt;
+}
+
 void host_session::background_poll()
 {
     if( !p->started ) {
@@ -1516,8 +1737,14 @@ void host_session::impl::send_updates( bool world_acted )
         for( const input_result_msg &r : e.results ) {
             t.send( e.peer, encode( r ) );
             st.results_sent++;
+            coop_trace::mark( "h_result", s, r.seq, static_cast<int>( r.status ),
+                              static_cast<int>( r.reason ) );
         }
         e.results.clear();
+        for( const log_msg &l : e.logs ) {
+            t.send( e.peer, encode( l ) );
+        }
+        e.logs.clear();
     }
     // Something visible may have changed: an input ran, a player joined or
     // left, the world acted (monsters move per turn), or a player moved or
@@ -1538,13 +1765,23 @@ void host_session::impl::send_updates( bool world_acted )
         if( e.want_map && ( changed || e.dirty ) ) {
             sync_map( e );
         }
+        if( e.want_map ) {
+            send_world_info( e, world_acted );
+        }
         const bool beat = e.ticks_since_sent >= static_cast<uint64_t>( heartbeat );
         if( !changed && !beat && !e.dirty ) {
             continue;
         }
-        const bytes frame = encode( build_state( s, nullptr ) );
+        const state_msg built = build_state( s, nullptr );
+        const bytes frame = encode( built );
         st.states_built++;
-        const bool same = !beat && !e.dirty && frame.size() == e.last_state.size() &&
+        // The header (turn, tick) is left out of the comparison, but a new
+        // game turn must reach the client at once: the client's clock is the
+        // turn in the last state (P1-6c follow-up: it was one turn behind).
+        // A heartbeat only repeats a state when the game turn changed (which
+        // now always sends one), so an idle world costs one state per turn.
+        const bool same = !e.dirty && built.turn == e.last_turn_sent &&
+                          frame.size() == e.last_state.size() &&
                           std::equal( frame.begin() + state_header_size, frame.end(),
                                       e.last_state.begin() + state_header_size );
         if( same ) {
@@ -1554,7 +1791,20 @@ void host_session::impl::send_updates( bool world_acted )
         t.send( e.peer, frame );
         st.states_sent++;
         st.state_bytes += frame.size();
+        if( coop_trace::enabled() ) {
+            int64_t me = 0;
+            for( const player_state &ps : built.players ) {
+                if( ps.slot == s ) {
+                    me = ps.x * 100000LL + ps.y;
+                }
+            }
+            coop_trace::mark( "h_state", s, built.turn, me, built.mode, built.round );
+            for( const monster_state &ms : built.monsters ) {
+                coop_trace::mark( "h_mon", s, built.turn, ms.id, ms.x * 100000LL + ms.y, ms.hp );
+            }
+        }
         e.last_state = frame;
+        e.last_turn_sent = built.turn;
         e.ticks_since_sent = 0;
         e.dirty = false;
     }
@@ -1770,6 +2020,27 @@ void bot_client::pump()
             case msg_type::ui_request:
                 if( std::optional<ui_request_msg> u = decode_ui_request( ev.data ) ) {
                     ui_requests.push_back( std::move( *u ) );
+                } else {
+                    malformed++;
+                }
+                break;
+            case msg_type::appearance:
+                if( std::optional<appearance_msg> a = decode_appearance( ev.data ) ) {
+                    looks[a->slot] = *a;
+                } else {
+                    malformed++;
+                }
+                break;
+            case msg_type::overmap:
+                if( std::optional<overmap_msg> m = decode_overmap( ev.data ) ) {
+                    last_overmap = *m;
+                } else {
+                    malformed++;
+                }
+                break;
+            case msg_type::log:
+                if( std::optional<log_msg> l = decode_log( ev.data ) ) {
+                    logs.push_back( *l );
                 } else {
                     malformed++;
                 }

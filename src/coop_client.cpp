@@ -17,6 +17,7 @@
 #include "character.h"
 #include "coop_mode.h"
 #include "coop_net.h"
+#include "coop_trace.h"
 #include "coop_session.h"
 #include "coordinates.h"
 #include "creature_tracker.h"
@@ -34,10 +35,15 @@
 #include "mtype.h"
 #include "npc.h"
 #include "output.h"
+#include "overmap.h"
 #include "overmapbuffer.h"
+#include "mutation.h"
+#include "weather.h"
 #include "point.h"
 #include "trap.h"
 #include "type_id.h"
+#include "vehicle.h"
+#include "vpart_position.h"
 #include "ui_manager.h"
 
 static const faction_id faction_your_followers( "your_followers" );
@@ -69,6 +75,8 @@ struct client_state {
     uint32_t epoch = 0;
     bool paused = false;
     bool settings_sent = false;
+    // P1-6c follow-up: how each player looks, as the host says.
+    std::map<int, appearance_msg> looks;
     std::optional<state_msg> state;
     bool state_dirty = false;
     // Latest chunk per submap, and the chunk version (or blank) written into
@@ -91,6 +99,14 @@ client_state &cs()
 
 // Reconnect token from the last session in this process: loading a game
 // again rejoins the same slot and character.
+// Overlays to draw for a local character (own avatar, player mirrors), as
+// the host computed them. Kept outside client_state so tests can use it.
+std::map<character_id, std::vector<std::pair<std::string, std::string>>> &overlay_table()
+{
+    static std::map<character_id, std::vector<std::pair<std::string, std::string>>> t;
+    return t;
+}
+
 std::string &saved_token()
 {
     static std::string t;
@@ -114,6 +130,18 @@ bool write_chunk( const sm_key &k, const map_chunk_msg *c )
     }
     const bool known = c != nullptr && c->known &&
                        c->tiles.size() == static_cast<size_t>( chunk_size * chunk_size );
+    // Vehicles are not sent yet: a vehicle on this submap can only be the
+    // client's own (from its scratch world before it connected). Remove it,
+    // so the client never shows a vehicle the host does not have.
+    std::vector<vehicle *> local_vehicles;
+    for( const wrapped_vehicle &wv : here.get_vehicles( origin,
+            origin + tripoint_rel_ms( chunk_size - 1,
+                                      chunk_size - 1, 0 ) ) ) {
+        local_vehicles.push_back( wv.v );
+    }
+    for( vehicle *v : local_vehicles ) {
+        here.destroy_vehicle( v );
+    }
     for( int y = 0; y < chunk_size; ++y ) {
         for( int x = 0; x < chunk_size; ++x ) {
             const tripoint_bub_ms p = origin + tripoint_rel_ms( x, y, 0 );
@@ -161,6 +189,36 @@ bool write_chunk( const sm_key &k, const map_chunk_msg *c )
 }
 
 } // namespace
+
+namespace
+{
+void apply_monsters( const state_msg &st );
+void apply_look( Character &c, const appearance_msg &a );
+} // namespace
+
+void apply_look_for_tests( Character &c, const coop_net::appearance_msg &a )
+{
+    apply_look( c, a );
+}
+
+void apply_monsters_for_tests( const state_msg &st )
+{
+    apply_monsters( st );
+}
+
+int monster_mirror_count()
+{
+    int n = 0;
+    for( const auto &kv : cs().monsters ) {
+        n += kv.second.lock() ? 1 : 0;
+    }
+    return n;
+}
+
+void reset_for_tests()
+{
+    cs().monsters.clear();
+}
 
 bool write_map_chunk( const map_chunk_msg &chunk )
 {
@@ -223,6 +281,58 @@ void remove_mirror_npc( const character_id &id )
     overmap_buffer.remove_npc( id );
 }
 
+// Makes a character look like the host's character: sex, traits (hair,
+// skin, eyes and mutations, with their variants), worn and wielded items.
+// Nothing here is simulated; the client only draws it.
+void apply_look( Character &c, const appearance_msg &a )
+{
+    const auto split = []( const std::string & s ) {
+        const size_t bar = s.find( '|' );
+        return bar == std::string::npos ? std::make_pair( s, std::string() ) :
+               std::make_pair( s.substr( 0, bar ), s.substr( bar + 1 ) );
+    };
+    if( !a.name.empty() ) {
+        c.name = a.name;
+    }
+    c.male = a.male;
+    c.clear_mutations();
+    for( const std::string &t : a.traits ) {
+        const auto [id, variant] = split( t );
+        const trait_id trait( id );
+        if( !trait.is_valid() ) {
+            continue;
+        }
+        c.set_mutation( trait, variant.empty() ? nullptr : trait->variant( variant ) );
+    }
+    c.clear_worn();
+    for( const std::string &w : a.worn ) {
+        const auto [id, variant] = split( w );
+        const itype_id type( id );
+        if( !type.is_valid() ) {
+            continue;
+        }
+        item it( type, calendar::turn );
+        if( !variant.empty() ) {
+            it.set_itype_variant( variant );
+        }
+        c.wear_item( it, false, false, false, true );
+    }
+    c.calc_encumbrance();
+    if( a.wielded.empty() || !itype_id( a.wielded ).is_valid() ) {
+        c.remove_weapon();
+    } else {
+        c.set_wielded_item( item( itype_id( a.wielded ), calendar::turn ) );
+    }
+    // Drawing uses exactly the host's overlay list (effects, bionics and
+    // mutation states included), not one rebuilt here.
+    std::vector<std::pair<std::string, std::string>> &o = overlay_table()[c.getID()];
+    o.clear();
+    for( const std::string &s : a.overlays ) {
+        const auto [id, variant] = split( s );
+        o.emplace_back( id, variant );
+    }
+}
+
 npc *mirror_npc( const player_state &ps )
 {
     client_state &s = cs();
@@ -246,6 +356,10 @@ npc *mirror_npc( const player_state &ps )
     npc *guy = g->find_npc( tmp->getID() );
     if( guy != nullptr ) {
         s.players[ps.slot] = guy->getID();
+        auto look = s.looks.find( ps.slot );
+        if( look != s.looks.end() ) {
+            apply_look( *guy, look->second );
+        }
     }
     return guy;
 }
@@ -278,6 +392,7 @@ void apply_players( const state_msg &st )
             if( u.pos_abs() != pos ) {
                 u.setpos( pos, false );
                 g->update_map( u );
+                coop_trace::mark( "c_pos", pos.x() * 100000LL + pos.y(), st.turn );
             }
             continue;
         }
@@ -362,33 +477,113 @@ void apply_monsters( const state_msg &st )
     for( monster *mon : stray ) {
         g->remove_zombie( *mon );
     }
-    // Two passes: a monster can move into a tile another one just left.
-    for( int pass = 0; pass < 2; ++pass ) {
-        for( const monster_state &m : st.monsters ) {
-            if( m.dead ) {
-                continue;
-            }
+    // Move or create the mirrors. A mirror can only enter a free tile, and its
+    // target may still hold another mirror that moves this time too (a line
+    // of monsters walking away, two monsters swapping places). So: repeat
+    // until nothing changes; then mirrors still blocked by other mirrors (a
+    // cycle) are created afresh at their targets (P1-6c follow-up: with only
+    // two passes, such mirrors stayed one or two tiles behind until a later
+    // state).
+    std::vector<const monster_state *> pending;
+    for( const monster_state &m : st.monsters ) {
+        if( !m.dead && here.inbounds( here.get_bub( tripoint_abs_ms( m.x, m.y, m.z ) ) ) ) {
+            pending.push_back( &m );
+        }
+    }
+    bool progress = true;
+    while( progress && !pending.empty() ) {
+        progress = false;
+        for( auto it = pending.begin(); it != pending.end(); ) {
+            const monster_state &m = **it;
             const tripoint_abs_ms pos( m.x, m.y, m.z );
             const tripoint_bub_ms bub = here.get_bub( pos );
-            if( !here.inbounds( bub ) ) {
+            auto found = s.monsters.find( m.id );
+            shared_ptr_fast<monster> mon = found != s.monsters.end() ? found->second.lock() : nullptr;
+            if( mon ) {
+                mon->set_hp( std::max( 1, m.hp ) );
+                if( mon->pos_abs() == pos ) {
+                    it = pending.erase( it );
+                    progress = true;
+                    continue;
+                }
+                if( creatures.creature_at( bub ) == nullptr ) {
+                    mon->setpos( here, bub, false );
+                    it = pending.erase( it );
+                    progress = true;
+                    continue;
+                }
+                ++it;
+                continue;
+            }
+            const mtype_id type( m.type );
+            if( !type.is_valid() ) {
+                it = pending.erase( it );
+                continue;
+            }
+            if( creatures.creature_at( bub ) == nullptr ) {
+                if( monster *placed = g->place_critter_at( type, bub ) ) {
+                    placed->set_hp( std::max( 1, m.hp ) );
+                    s.monsters[m.id] = creatures.find( placed->pos_abs() );
+                }
+                it = pending.erase( it );
+                progress = true;
+                continue;
+            }
+            ++it;
+        }
+    }
+    // Left over: mirrors whose targets hold other mirrors that cannot move
+    // first (cycles). Take them all off the map, then place them again.
+    std::vector<const monster_state *> recreate;
+    for( const monster_state *m : pending ) {
+        auto found = s.monsters.find( m->id );
+        if( found == s.monsters.end() ) {
+            continue;
+        }
+        if( shared_ptr_fast<monster> mon = found->second.lock() ) {
+            const Creature *blocker = creatures.creature_at( here.get_bub( tripoint_abs_ms( m->x, m->y,
+                                      m->z ) ) );
+            const monster *blocking_mon = blocker != nullptr ? blocker->as_monster() : nullptr;
+            bool blocked_by_mirror = false;
+            for( const auto &kv : s.monsters ) {
+                if( blocking_mon != nullptr && kv.second.lock().get() == blocking_mon ) {
+                    blocked_by_mirror = true;
+                }
+            }
+            if( blocked_by_mirror ) {
+                recreate.push_back( m );
+            }
+        }
+    }
+    for( const monster_state *m : recreate ) {
+        auto found = s.monsters.find( m->id );
+        if( shared_ptr_fast<monster> mon = found->second.lock() ) {
+            g->remove_zombie( *mon );
+        }
+        s.monsters.erase( found );
+    }
+    for( const monster_state *m : recreate ) {
+        const tripoint_bub_ms bub = here.get_bub( tripoint_abs_ms( m->x, m->y, m->z ) );
+        if( creatures.creature_at( bub ) != nullptr ) {
+            continue;
+        }
+        if( monster *placed = g->place_critter_at( mtype_id( m->type ), bub ) ) {
+            placed->set_hp( std::max( 1, m->hp ) );
+            s.monsters[m->id] = creatures.find( placed->pos_abs() );
+        }
+    }
+    if( coop_trace::enabled() ) {
+        // Diagnostics: mirrors that are not where the host says they are.
+        for( const monster_state &m : st.monsters ) {
+            const tripoint_abs_ms pos( m.x, m.y, m.z );
+            if( m.dead || !here.inbounds( here.get_bub( pos ) ) ) {
                 continue;
             }
             auto it = s.monsters.find( m.id );
             shared_ptr_fast<monster> mon = it != s.monsters.end() ? it->second.lock() : nullptr;
-            if( mon ) {
-                if( mon->pos_abs() != pos && creatures.creature_at( bub ) == nullptr ) {
-                    mon->setpos( here, bub, false );
-                }
-                mon->set_hp( std::max( 1, m.hp ) );
-                continue;
-            }
-            const mtype_id type( m.type );
-            if( !type.is_valid() || creatures.creature_at( bub ) != nullptr ) {
-                continue;
-            }
-            if( monster *placed = g->place_critter_at( type, bub ) ) {
-                placed->set_hp( std::max( 1, m.hp ) );
-                s.monsters[m.id] = creatures.find( placed->pos_abs() );
+            const int64_t at = mon ? mon->pos_abs().x() * 100000LL + mon->pos_abs().y() : -1;
+            if( at != pos.x() * 100000LL + pos.y() ) {
+                coop_trace::mark( "c_mon_bad", st.turn, m.id, pos.x() * 100000LL + pos.y(), at );
             }
         }
     }
@@ -423,6 +618,21 @@ void apply_state()
     coop_mode::set_client_view( v );
     s.epoch = st.epoch;
     s.paused = st.paused;
+    // The host's weather; the client never computes its own.
+    weather_manager &w = get_weather();
+    const weather_type_id wid( st.weather );
+    if( !st.weather.empty() && wid.is_valid() ) {
+        w.weather_id = wid;
+    }
+    w.temperature = units::from_kelvin( static_cast<float>( st.temperature_mk ) / 1000.0f );
+    w.windspeed = st.windspeed;
+    w.winddirection = st.winddirection;
+    w.weather_precise->temperature = w.temperature;
+    w.weather_precise->humidity = st.humidity;
+    w.weather_precise->pressure = st.pressure;
+    w.weather_precise->windpower = st.windspeed;
+    w.weather_precise->winddirection = st.winddirection;
+    w.clear_temp_cache();
     apply_players( st );
     apply_map();
     if( s.placed ) {
@@ -436,6 +646,7 @@ void send_input( input_action a, const point_rel_ms &d, const std::string &item_
     client_state &s = cs();
     if( s.paused ) {
         // The host decides when the game continues; nothing is queued.
+        coop_trace::mark( "c_drop", 2, static_cast<int>( a ) );
         add_msg( m_info, "The game is paused." );
         return;
     }
@@ -447,11 +658,13 @@ void send_input( input_action a, const point_rel_ms &d, const std::string &item_
     m.dy = static_cast<int8_t>( std::clamp( d.y(), -1, 1 ) );
     m.item = item_id;
     if( !s.repeats.should_send( m, input_repeat_filter::clock::now(), s.unanswered.size() ) ) {
+        coop_trace::mark( "c_drop", 1, static_cast<int>( a ), m.dx, m.dy, s.unanswered.size() );
         return;     // an automatic key repeat while the previous input is pending
     }
     ++s.next_seq;
     s.unanswered.insert( m.seq );
     s.transport->send( 0, encode( m ) );
+    coop_trace::mark( "c_send", m.seq, static_cast<int>( a ), m.dx, m.dy, s.unanswered.size() );
 }
 
 std::optional<point_rel_ms> ask_direction( const std::string &prompt, bool allow_here )
@@ -567,6 +780,7 @@ bool handle_key()
     const point_rel_ms delta = get_delta_from_movement_action( act, iso_rotate::yes );
     cs().redraw = true;
     if( delta != point_rel_ms::zero ) {
+        coop_trace::mark( "c_key", delta.x(), delta.y() );
         send_input( input_action::move, delta );
         return false;
     }
@@ -650,6 +864,15 @@ void handle_message( const bytes &data, bool &quit )
             return;
         case msg_type::state:
             if( std::optional<state_msg> st = decode_state( data ) ) {
+                if( coop_trace::enabled() ) {
+                    int64_t me = 0;
+                    for( const player_state &ps : st->players ) {
+                        if( ps.slot == s.slot ) {
+                            me = ps.x * 100000LL + ps.y;
+                        }
+                    }
+                    coop_trace::mark( "c_state", st->turn, me, st->mode, st->round, st->monsters.size() );
+                }
                 s.state = std::move( *st );
                 s.state_dirty = true;
             }
@@ -662,8 +885,47 @@ void handle_message( const bytes &data, bool &quit )
                 s.written.erase( k );
             }
             return;
+        case msg_type::appearance:
+            if( std::optional<appearance_msg> a = decode_appearance( data ) ) {
+                s.looks[a->slot] = *a;
+                if( a->slot == s.slot ) {
+                    apply_look( get_avatar(), *a );
+                } else if( s.players.count( a->slot ) ) {
+                    if( npc *guy = g->find_npc( s.players[a->slot] ) ) {
+                        apply_look( *guy, *a );
+                    }
+                }
+                s.redraw = true;
+            }
+            return;
+        case msg_type::overmap:
+            if( std::optional<overmap_msg> m = decode_overmap( data ) ) {
+                // The host's overmap around this player: the sidebar's place
+                // and minimap show the host's world.
+                const int side = 2 * m->radius + 1;
+                for( int i = 0; i < side * side; ++i ) {
+                    const tripoint_abs_omt p( m->x + i % side - m->radius, m->y + i / side - m->radius, m->z );
+                    const oter_str_id id( m->ids[m->cells[i]] );
+                    if( id.is_valid() ) {
+                        overmap_buffer.ter_set( p, id.id() );
+                    }
+                    overmap_buffer.set_seen( p, static_cast<om_vision_level>( std::min<int>( m->seen[i],
+                                             static_cast<int>( om_vision_level::full ) ) ) );
+                }
+                s.redraw = true;
+            }
+            return;
+        case msg_type::log:
+            if( std::optional<log_msg> l = decode_log( data ) ) {
+                static const game_message_type kinds[] = { m_info, m_good, m_bad, m_warning };
+                add_msg( kinds[l->kind], "%s", l->text );
+                s.redraw = true;
+            }
+            return;
         case msg_type::input_result:
             if( std::optional<input_result_msg> r = decode_input_result( data ) ) {
+                coop_trace::mark( "c_result", r->seq, static_cast<int>( r->status ),
+                                  static_cast<int>( r->reason ), r->x * 100000LL + r->y );
                 s.unanswered.erase( r->seq );
                 note_result( *r );
             }
@@ -690,11 +952,22 @@ void stop()
     }
     // The next game loaded in this process connects again.
     s = client_state();
+    overlay_table().clear();
     coop_mode::set_client_view( coop_mode::view() );
     coop_mode::set_client_process( false );
 }
 
 } // namespace
+
+const std::vector<std::pair<std::string, std::string>> *overlays_for( const Character &c )
+{
+    const auto &t = overlay_table();
+    if( t.empty() ) {
+        return nullptr;
+    }
+    auto it = t.find( c.getID() );
+    return it != t.end() ? &it->second : nullptr;
+}
 
 bool active()
 {
@@ -777,6 +1050,8 @@ bool run_frame( bool &quit )
         g->mon_info_update();
         g->invalidate_main_ui_adaptor();
         ui_manager::redraw();
+        coop_trace::mark( "c_drawn", to_turns<int64_t>( calendar::turn - calendar::turn_zero ),
+                          get_avatar().pos_abs().x() * 100000LL + get_avatar().pos_abs().y() );
     }
     if( s.slot != 0 && handle_key() ) {
         quit = true;

@@ -10,9 +10,11 @@
 #include <vector>
 
 #include "avatar.h"
+#include "calendar.h"
 #include "character.h"
 #include "coop_mode.h"
 #include "coop_players.h"
+#include "coop_trace.h"
 #include "options.h"
 #include "perf.h"
 #include "player_activity.h"
@@ -113,6 +115,8 @@ bool combat_round( scheduler_state &s, avatar &u, int turn_moves, int first_tick
     const time_point round_start = now();
     coop_mode::begin_round();
     ++s.st.combat_rounds;
+    coop_trace::mark( "r_start", coop_mode::round(), first_tick, u.get_moves(),
+                      coop_mode::anyone_threatened() ? 1 : 0 );
 
     int share = 0;
     for( int k = first_tick; k < ticks; ++k ) {
@@ -163,18 +167,16 @@ bool combat_round( scheduler_state &s, avatar &u, int turn_moves, int first_tick
         if( !coop_mode::in_combat() ) {
             break;      // a granted exit request: the rest of the turn is real time again
         }
-        // While someone is threatened, the round waits only for threatened
-        // players (the others are not forced to act). With nobody
-        // threatened, it waits for every player who can act, so the world
-        // never advances on its own.
-        const bool danger = coop_mode::anyone_threatened();
+        // The round waits for every player who can act (06 §9.1, Q13 #1):
+        // threatened or not, near the fight or far away. Players paying off a
+        // long action, asleep, busy with an activity, disconnected or dead
+        // are not waited for. So one player's long action or quick passing
+        // never takes rounds away from another player, and the world never
+        // advances on its own.
         uint8_t mask = 0;
         const time_point t = now();
         for( const coop_players::player_info &pi : coop_players::active_players() ) {
             if( !coop_players::can_act_in_round( pi.slot ) ) {
-                continue;
-            }
-            if( danger && !coop_mode::threatened( pi.slot ) ) {
                 continue;
             }
             auto d = deadline.find( pi.slot );
@@ -188,6 +190,16 @@ bool combat_round( scheduler_state &s, avatar &u, int turn_moves, int first_tick
                 continue;
             }
             mask |= static_cast<uint8_t>( 1u << pi.slot );
+        }
+        if( coop_trace::enabled() ) {
+            for( const coop_players::player_info &pi : coop_players::active_players() ) {
+                const Character *c = coop_players::find_player( pi.slot );
+                coop_trace::mark( "r_player", coop_mode::round(), pi.slot, c ? c->get_moves() : 0,
+                                  ( coop_players::can_act_in_round( pi.slot ) ? 1 : 0 ) +
+                                  ( mask & ( 1u << pi.slot ) ? 2 : 0 ) +
+                                  ( coop_mode::threatened( pi.slot ) ? 4 : 0 ) +
+                                  ( timed_out.count( pi.slot ) ? 8 : 0 ) );
+            }
         }
         coop_mode::set_waiting( mask );
         if( mask == 0 ) {
@@ -211,6 +223,7 @@ bool combat_round( scheduler_state &s, avatar &u, int turn_moves, int first_tick
             if( r == action_result::acted ) {
                 ++s.st.player_actions;
                 host_acted = true;
+                coop_trace::mark( "r_host_act", coop_mode::round(), u.get_moves() );
                 while( u.get_moves() > 0 && u.activity ) {
                     u.process_activity();
                 }
@@ -248,6 +261,8 @@ bool combat_round( scheduler_state &s, avatar &u, int turn_moves, int first_tick
     coop_players::run_tick_hooks_after();
     s.clock.anchor( now(), s.next_tick );
     const int64_t us = to_us( now() - round_start );
+    coop_trace::mark( "r_end", coop_mode::round(), us, static_cast<int64_t>( timed_out.size() ),
+                      coop_mode::in_combat() ? 0 : 1 );
     s.st.total_round_us += us;
     s.st.worst_round_us = std::max( s.st.worst_round_us, us );
     return false;
@@ -430,6 +445,8 @@ bool run_player_phase( avatar &u,
     }
     const int ticks = clock.ticks_per_turn();
     const int turn_moves = s.pending_turn_moves ? *s.pending_turn_moves : u.get_speed();
+    coop_trace::mark( "h_turn", to_turns<int64_t>( calendar::turn - calendar::turn_zero ),
+                      u.get_moves(), coop_mode::in_combat() ? 1 : 0 );
     s.pending_turn_moves.reset();
 
     // Solo fast-forward rule (decision Q2): asleep or in a long activity.

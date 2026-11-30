@@ -242,6 +242,10 @@ class bot_client
         // Map chunks received (hello_want_map), latest per submap.
         std::map<std::tuple<int, int, int>, coop_net::map_chunk_msg> chunks;
         uint64_t chunks_received = 0;
+        // P1-6c follow-up
+        std::map<int, coop_net::appearance_msg> looks;
+        std::optional<coop_net::overmap_msg> last_overmap;
+        std::vector<coop_net::log_msg> logs;
         // Send-to-result latency per answered input, microseconds.
         std::vector<int64_t> latency_us;
 

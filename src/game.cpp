@@ -78,6 +78,7 @@
 #include "computer_session.h"
 #include "construction.h"
 #include "coop_mode.h"
+#include "coop_trace.h"
 #include "construction_group.h"
 #include "contents_change_handler.h"
 #include "coordinates.h"
@@ -3411,6 +3412,8 @@ void game::draw( ui_adaptor &ui )
 
     draw_panels( true );
     draw_coop_indicator();
+    coop_trace::mark( "draw", to_turns<int64_t>( calendar::turn - calendar::turn_zero ),
+                      u.pos_abs().x() * 100000LL + u.pos_abs().y() );
 
     // Ensure that the cursor lands on the character when everything is drawn.
     // This allows screen readers to describe the area around the player, making it

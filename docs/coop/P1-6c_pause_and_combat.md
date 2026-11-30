@@ -94,10 +94,9 @@ The existing architecture supports all requirements without replacing anything. 
 
 **A round (option A):**
 1. Every player gets the rest of the turn's moves at once (the same total as in real time, with the usual cap).
-2. The host waits for the players who must act (§9, item 1):
-   - while **any player is threatened**, only threatened players are waited for;
-   - when **nobody is threatened** (the exit countdown, or manual combat without danger), every player who can act is waited for, so world time never runs on its own;
-   - never waited for: players in moves debt, asleep, in an activity (it continues automatically), disconnected or dead.
+2. The host waits for **every player who can act** (`06` §9.1, Q13 #1), threatened or not, near the fight or far away.
+   - Not waited for: players paying off a long action (moves debt), asleep, in an activity (it continues automatically), disconnected or dead.
+   - *(Changed in the follow-up: P1-6c first waited only for threatened players while anyone was threatened. That let one player's long action or quick passing run several rounds without the others; see `P1-6c_sync_and_latency.md` §2.1.)*
 3. A player's round ends when their moves are spent, or when they wait (`.`), which spends the rest.
 4. **Timeouts** (Q13 #1): 30 s (option, 5–300 s). After 2 consecutive timeouts, 5 s (option, 0–30 s). Any submission restores the full window. A disconnected player is never waited for. On timeout, or for players who were not required, the player **holds position** (`Character::pause()`; dodge and block stay active).
 5. Moves left unused at the end of a round are spent waiting. **Nothing is banked**, so a slow round never gives anyone extra actions.
@@ -206,10 +205,9 @@ The existing architecture supports all requirements without replacing anything. 
 
 ## 9. Decisions and interpretations that need the owner's confirmation
 
-1. **Who a round waits for.**
-   - The request says players who are not threatened should not have to act meaninglessly. §9.1 (Q13) says every idle player must submit.
-   - Implemented: while anyone is threatened, only threatened players are waited for. Others' activities continue, their own inputs still run in the round they arrive, and their unused moves are spent waiting.
-   - When nobody is threatened, everyone who can act is waited for. Otherwise the 50-round countdown and threat-free manual combat would resolve instantly and fast-forward the world without anyone acting.
+1. **Who a round waits for:** withdrawn in the follow-up.
+   - P1-6c waited only for threatened players while anyone was threatened. In the Windows test this let the host take several rounds (a long action, or repeated passing) while the client could not act.
+   - Rounds now wait for every player who can act, as agreed in `06` §9.1 (`P1-6c_sync_and_latency.md` §2.1).
 2. **Only the host's blocking screens pause the session.** A client's screens are local; that player's round timer applies.
    - An explicit "pause" key for any player was not requested and is not added.
 3. **Pause threshold:** the scheduler's existing 250 ms. Shorter screens do not pause.
