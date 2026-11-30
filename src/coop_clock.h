@@ -112,12 +112,6 @@ struct stats {
     int64_t player_actions = 0;
     int64_t moves_granted = 0;
     int64_t moves_capped = 0;         // positive balance above one turn discarded
-    // P1-6c combat mode: rounds resolved, players who timed out, and the real
-    // time each round took from start to resolution (microseconds).
-    int64_t combat_rounds = 0;
-    int64_t round_timeouts = 0;
-    int64_t total_round_us = 0;
-    int64_t worst_round_us = 0;
     time_point first_tick{};
     time_point last_tick{};
     // Real time spent inside each tick (player actions, other player
@@ -168,6 +162,12 @@ bool run_player_phase( avatar &u,
 // before it. Takes the moves process_turn() added and spreads them over the
 // next turn's ticks instead.
 void on_avatar_process_turn( avatar &u, int moves_before );
+
+// Co-op: called while a remote player's aiming holds the shared pause and
+// the world waits at a tick boundary (the game draws the pause and reads the
+// host's keys here). Without a hook the scheduler just sleeps in poll slices.
+void set_paused_host_hook( std::function<void()> hook );
+std::function<void()> &paused_host_hook();
 
 // Forget all scheduler state (next turn re-anchors). For tests and world load.
 void reset();

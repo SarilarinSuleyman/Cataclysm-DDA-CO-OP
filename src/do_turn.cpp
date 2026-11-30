@@ -31,6 +31,7 @@
 #include "clzones.h"
 #include "coop_clock.h"
 #include "coop_client.h"
+#include "coop_mode.h"
 #include "coop_players.h"
 #include "coop_session.h"
 #include "coordinates.h"
@@ -898,6 +899,23 @@ bool game::do_turn()
             return acted || u.get_moves() != pre_moves ? coop_clock::action_result::acted :
                    coop_clock::action_result::idle;
         };
+        // Co-op: while a remote player aims a ranged weapon the world is
+        // paused for everyone; the host's screen keeps showing "GAME PAUSED"
+        // and the host may end that pause with Esc. (Tests install their own.)
+        if( !coop_clock::paused_host_hook() ) {
+            coop_clock::set_paused_host_hook( [this]() {
+                invalidate_main_ui_adaptor();
+                ui_manager::redraw();
+                input_context ctxt( "COOP_HOST_PAUSED" );
+                ctxt.register_action( "QUIT" );
+                ctxt.set_timeout( 16 );
+                if( ctxt.handle_input() == "QUIT" && coop_mode::paused() &&
+                    query_yn( _( "Player %d is aiming.  End the pause for everyone?" ),
+                              coop_mode::holder() ) ) {
+                    coop_mode::leave_pause();
+                }
+            } );
+        }
         const std::function<void( int, int )> world_tick = coop_per_tick_creatures() ?
                 std::function<void( int, int )>( coop_monmove_tick ) : std::function<void( int, int )>();
         if( coop_clock::run_player_phase( u, keyboard_action, world_tick ) ) {

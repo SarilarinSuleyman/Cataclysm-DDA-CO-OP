@@ -236,6 +236,11 @@ void map::generate( const tripoint_abs_omt &p, const time_point &when, bool save
     // (apart from uniform terrain such as open air) until the host's map data
     // arrives.
     if( coop_mode::client_process() ) {
+        // map::saven() files a submap under the map's own origin: set it
+        // first, as the generation loop below does for every z-level (without
+        // this the blank submaps were filed under a stale origin and loadn()
+        // reported "failed to generate a submap").
+        set_abs_sub( p_sm_base );
         store_results();
         return;
     }

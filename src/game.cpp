@@ -2669,7 +2669,6 @@ input_context get_default_mode_input_context()
         ctxt.register_action( "autosafe" );
         ctxt.register_action( "autoattack" );
         ctxt.register_action( "ignore_enemy" );
-        ctxt.register_action( "coop_combat" );
         ctxt.register_action( "whitelist_enemy" );
         ctxt.register_action( "workout" );
         ctxt.register_action( "save" );
@@ -3424,19 +3423,18 @@ void game::draw( ui_adaptor &ui )
     u.view_offset = real_offset;
 }
 
-// Co-op P1-6c: [PAUSED] / [COMBAT MODE] at the top of the map view.
+// Co-op: "GAME PAUSED" at the top left of the map view while the shared
+// pause stops the world for everyone.
 void game::draw_coop_indicator()
 {
     const std::string text = coop_mode::indicator_text();
     if( text.empty() || !w_terrain ) {
         return;
     }
-    const bool paused = coop_mode::current_view().paused;
     const int width = std::min( utf8_width( text ) + 2, std::max( 1, getmaxx( w_terrain ) ) );
-    const point at( getbegx( w_terrain ) + std::max( 0, ( getmaxx( w_terrain ) - width ) / 2 ),
-                    getbegy( w_terrain ) );
+    const point at( getbegx( w_terrain ), getbegy( w_terrain ) );
     catacurses::window w = catacurses::newwin( 1, width, at );
-    const nc_color col = paused ? c_white_red : c_light_red;
+    const nc_color col = c_white_red;
     werase( w );
     mvwprintz( w, point::zero, col, std::string( width, ' ' ) );
     trim_and_print( w, point( 1, 0 ), width - 2, col, text );
@@ -4035,10 +4033,7 @@ void game::mon_info_update( )
         }
     }
 
-    // Co-op P1-6c: in co-op, Safe Mode never stops the player or opens a
-    // prompt; the co-op host evaluates threats for every player and switches
-    // the whole session to combat mode instead (coop_mode).
-    if( !coop_mode::active() && uistate.distraction_hostile_spotted && newseen > mostseen ) {
+    if( uistate.distraction_hostile_spotted && newseen > mostseen ) {
         if( newseen - mostseen == 1 ) {
             if( !new_seen_mon.empty() ) {
                 monster &critter = *new_seen_mon.back();

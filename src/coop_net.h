@@ -139,7 +139,10 @@ class tcp_client_transport : public transport
 // Version 5 (P1-6c follow-up): weather in the state; appearance, overmap and
 // log messages (the client shows the host's characters, place and weather
 // and the host's combat and death messages instead of its own).
-constexpr uint16_t protocol_version = 5;
+// Version 6 (P1-6d): the shared turn-based combat mode is removed. The
+// state carries the pause reason and the player holding it; aiming a ranged
+// weapon is a shared pause (aim_begin, fire, aim_end); no settings message.
+constexpr uint16_t protocol_version = 6;
 // Upper bound for one frame; larger frames are malformed.
 constexpr size_t max_frame_size = 64 * 1024;
 
@@ -149,7 +152,6 @@ enum class msg_type : uint8_t {
     input = 2,
     ui_answer = 3,
     bye = 4,
-    settings = 5,
     // host -> client
     welcome = 20,
     reject = 21,
@@ -172,11 +174,11 @@ enum class input_action : uint8_t {
     // item type id, empty = the first item there
     open_door = 4,  // dx, dy not both 0
     close_door = 5, // dx, dy not both 0
-    // P1-6c: requests about the shared mode (not character actions: answered
+    // P1-6d: ranged weapons. Aiming pauses the world for everyone (answered
     // at once, also while the character has no moves).
-    combat_enter = 6,   // start manual combat mode
-    combat_exit = 7,    // ask to return to real time
-    ignore_threats = 8, // "ignore enemy": the current threats, for this player
+    aim_begin = 6,      // start aiming: the host pauses the world
+    aim_end = 7,        // stop aiming without firing: the world continues
+    fire = 8,           // fire at the tile (tx, ty) from the shooter; ends the pause
 };
 constexpr uint8_t max_input_action = 8;
 
@@ -220,14 +222,16 @@ enum class result_reason : uint8_t {
     // P1-6c
     world_paused = 24,      // paused: the host's game is in a menu
     old_epoch = 25,         // stale: sent before the last pause or mode change
-    combat_started = 26,
-    combat_already = 27,    // already in combat mode: nothing changes
-    combat_ended = 28,
-    combat_threatened = 29, // exit refused: a player is still threatened
-    not_in_combat = 30,
-    threats_ignored = 31,   // detail = number of creatures ignored
+    // P1-6d
+    aiming = 26,            // aim_begin accepted: the world is paused
+    fired = 27,             // detail = shots fired
+    no_gun = 28,            // no ranged weapon wielded
+    no_ammo = 29,
+    out_of_range = 30,
+    pause_busy = 31,        // the world is already paused by someone else
+    not_aiming = 32,        // fire / aim_end without holding an aiming pause
 };
-constexpr uint8_t max_result_reason = 31;
+constexpr uint8_t max_result_reason = 32;
 
 // hello flags
 constexpr uint8_t hello_want_view = 1;     // send a local glyph view in state
@@ -258,6 +262,8 @@ struct reject_msg {
 struct input_msg {
     uint32_t seq = 0;           // strictly increasing per connection
     uint32_t epoch = 0;         // the host epoch the client saw (P1-6c)
+    int16_t tx = 0;             // fire: target, relative to the shooter
+    int16_t ty = 0;
     input_action action = input_action::wait;
     int8_t dx = 0;
     int8_t dy = 0;
@@ -327,15 +333,11 @@ struct state_msg {
     uint8_t view_w = 0;
     uint8_t view_h = 0;
     std::string view;
-    // P1-6c: the session's pace and pause state (coop_mode).
-    uint8_t mode = 0;           // 0 = real time, 1 = combat
-    uint8_t origin = 0;         // combat: 1 = automatic, 2 = manual
+    // The shared pause (coop_mode).
     bool paused = false;
+    uint8_t pause_reason = 0;   // coop_mode::pause_reason
+    uint8_t pause_holder = 0;   // the player whose action holds the pause
     uint32_t epoch = 0;
-    uint32_t round = 0;
-    uint16_t safe_rounds = 0;
-    uint16_t exit_rounds = 50;
-    uint8_t waiting = 0;        // bit n = slot n still has to act this round
     // P1-6c follow-up: the host's weather (the client never computes its own).
     std::string weather;        // weather_type id
     int32_t temperature_mk = 0; // outdoor air temperature, millikelvin
@@ -379,16 +381,6 @@ struct log_msg {
     std::string text;
 };
 
-// P1-6c: a player's Safe Mode settings (client -> host). The host evaluates
-// threats for every player with that player's own settings.
-struct settings_msg {
-    bool safe_mode = true;
-    int32_t proximity = 0;      // 0 = view distance
-    bool when_driving = false;
-    int32_t ignore_turns = 200;
-    std::string rules_json;     // up to max_long_string bytes
-};
-constexpr size_t max_long_string = 48 * 1024;
 // Bytes of an encoded state frame before the per-tick header ends (type,
 // turn, tick): frames equal from here on carry the same content.
 constexpr size_t state_header_size = 1 + 8 + 4;
@@ -473,7 +465,6 @@ bytes encode( const state_msg &m );
 bytes encode( const ui_request_msg &m );
 bytes encode( const ui_answer_msg &m );
 bytes encode( const map_chunk_msg &m );
-bytes encode( const settings_msg &m );
 bytes encode( const appearance_msg &m );
 bytes encode( const overmap_msg &m );
 bytes encode( const log_msg &m );
@@ -492,7 +483,6 @@ std::optional<state_msg> decode_state( const bytes &frame );
 std::optional<ui_request_msg> decode_ui_request( const bytes &frame );
 std::optional<ui_answer_msg> decode_ui_answer( const bytes &frame );
 std::optional<map_chunk_msg> decode_map_chunk( const bytes &frame );
-std::optional<settings_msg> decode_settings( const bytes &frame );
 std::optional<appearance_msg> decode_appearance( const bytes &frame );
 std::optional<overmap_msg> decode_overmap( const bytes &frame );
 std::optional<log_msg> decode_log( const bytes &frame );

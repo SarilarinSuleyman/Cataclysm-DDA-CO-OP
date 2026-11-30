@@ -54,11 +54,6 @@ class intent_source
     public:
         virtual ~intent_source() = default;
         virtual intent_result act( npc &who ) = 0;
-        // P1-6c: false while the player behind this source is disconnected
-        // (combat rounds never wait for a disconnected player).
-        virtual bool connected() const {
-            return true;
-        }
 };
 
 // Player slots: 1 = host, 2..max_players = remote players.
@@ -142,24 +137,6 @@ void poll_between_ticks();
 // Lets every registered player that has moves left act on its intents now.
 // Grants no moves: Action Time pacing is unchanged. Used between ticks.
 void act_now();
-
-// ---- P1-6c: shared combat rounds ----
-// Runs the tick hooks (session receive / send) once, outside the tick loop.
-void run_tick_hooks_before();
-void run_tick_hooks_after();
-// Grants every remote player the rest of this turn's moves at once (the
-// shares of ticks first_tick..ticks_per_turn-1), with the usual cap. No
-// intents are executed.
-void grant_remaining( int first_tick, int ticks_per_turn );
-// A player who can act in this round: alive, loaded, awake, connected, not
-// busy with an activity, with moves left. Slot 1 is the host avatar.
-bool can_act_in_round( int slot );
-// The player holds position for the rest of the round: the remaining moves
-// are spent waiting (Character::pause()). Used for timeouts, disconnected
-// players and players who did not need to act.
-void hold_position( int slot );
-// Intents a remote player has executed so far (to tell who acted in a round).
-long long actions_of( int slot );
 
 struct stats {
     long long actions = 0;

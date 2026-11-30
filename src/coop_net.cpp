@@ -739,11 +739,6 @@ class writer
             u16( static_cast<uint16_t>( n ) );
             b.insert( b.end(), s.begin(), s.begin() + n );
         }
-        void long_str( const std::string &s ) {
-            const size_t n = std::min( s.size(), max_long_string );
-            u32( static_cast<uint32_t>( n ) );
-            b.insert( b.end(), s.begin(), s.begin() + n );
-        }
         bytes b;
 };
 
@@ -802,16 +797,6 @@ class reader
             pos += n;
             return s;
         }
-        std::string long_str() {
-            const size_t n = u32();
-            if( !ok || n > max_long_string || b.size() - pos < n ) {
-                ok = false;
-                return std::string();
-            }
-            std::string s( b.begin() + pos, b.begin() + pos + n );
-            pos += n;
-            return s;
-        }
         // Valid only if every byte was consumed exactly.
         bool done() const {
             return ok && pos == b.size();
@@ -860,6 +845,8 @@ bytes encode( const input_msg &m )
     w.u32( m.seq );
     w.u32( m.epoch );
     w.u8( static_cast<uint8_t>( m.action ) );
+    w.u16( static_cast<uint16_t>( m.tx ) );
+    w.u16( static_cast<uint16_t>( m.ty ) );
     w.i8( m.dx );
     w.i8( m.dy );
     w.str( m.item );
@@ -938,14 +925,10 @@ bytes encode( const state_msg &m )
     w.u8( view_ok ? m.view_w : 0 );
     w.u8( view_ok ? m.view_h : 0 );
     w.str( view_ok ? m.view : std::string() );
-    w.u8( m.mode );
-    w.u8( m.origin );
     w.boolean( m.paused );
+    w.u8( m.pause_reason );
+    w.u8( m.pause_holder );
     w.u32( m.epoch );
-    w.u32( m.round );
-    w.u16( m.safe_rounds );
-    w.u16( m.exit_rounds );
-    w.u8( m.waiting );
     w.str( m.weather );
     w.i32( m.temperature_mk );
     w.i32( m.windspeed );
@@ -1008,17 +991,6 @@ bytes encode( const log_msg &m )
     return w.b;
 }
 
-bytes encode( const settings_msg &m )
-{
-    writer w( msg_type::settings );
-    w.boolean( m.safe_mode );
-    w.i32( m.proximity );
-    w.boolean( m.when_driving );
-    w.i32( m.ignore_turns );
-    w.long_str( m.rules_json );
-    return w.b;
-}
-
 bytes encode( const ui_request_msg &m )
 {
     writer w( msg_type::ui_request );
@@ -1061,7 +1033,6 @@ std::optional<msg_type> peek_type( const bytes &frame )
         case msg_type::input:
         case msg_type::ui_answer:
         case msg_type::bye:
-        case msg_type::settings:
         case msg_type::welcome:
         case msg_type::reject:
         case msg_type::input_result:
@@ -1125,6 +1096,8 @@ std::optional<input_msg> decode_input( const bytes &frame )
     m.seq = r.u32();
     m.epoch = r.u32();
     const uint8_t action = r.u8();
+    m.tx = static_cast<int16_t>( r.u16() );
+    m.ty = static_cast<int16_t>( r.u16() );
     m.dx = r.i8();
     m.dy = r.i8();
     m.item = r.str();
@@ -1235,21 +1208,17 @@ std::optional<state_msg> decode_state( const bytes &frame )
         m.view.size() != static_cast<size_t>( m.view_w ) * m.view_h ) {
         return std::nullopt;
     }
-    m.mode = r.u8();
-    m.origin = r.u8();
     m.paused = r.boolean();
+    m.pause_reason = r.u8();
+    m.pause_holder = r.u8();
     m.epoch = r.u32();
-    m.round = r.u32();
-    m.safe_rounds = r.u16();
-    m.exit_rounds = r.u16();
-    m.waiting = r.u8();
     m.weather = r.str();
     m.temperature_mk = r.i32();
     m.windspeed = r.i32();
     m.winddirection = r.i32();
     m.humidity = r.i32();
     m.pressure = r.i32();
-    if( !r.done() || m.mode > 1 || m.origin > 2 ) {
+    if( !r.done() || m.pause_reason > 2 || m.pause_holder > 4 ) {
         return std::nullopt;
     }
     return m;
@@ -1327,22 +1296,6 @@ std::optional<log_msg> decode_log( const bytes &frame )
     m.kind = r.u8();
     m.text = r.str();
     if( !r.done() || m.kind > 3 ) {
-        return std::nullopt;
-    }
-    return m;
-}
-
-std::optional<settings_msg> decode_settings( const bytes &frame )
-{
-    reader r( frame, msg_type::settings );
-    settings_msg m;
-    m.safe_mode = r.boolean();
-    m.proximity = r.i32();
-    m.when_driving = r.boolean();
-    m.ignore_turns = r.i32();
-    m.rules_json = r.long_str();
-    if( !r.done() || m.proximity < 0 || m.proximity > 1000 || m.ignore_turns < 0 ||
-        m.ignore_turns > 100000 ) {
         return std::nullopt;
     }
     return m;

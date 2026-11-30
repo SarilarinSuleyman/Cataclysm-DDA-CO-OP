@@ -110,15 +110,6 @@ struct play_fixture {
         coop_clock::set_intent_provider( &host_input );
         coop_clock::reset();
         coop_mode::reset();
-        // P1-6c: these tests cover real-time play. With Safe Mode off no
-        // player's threat starts the shared combat mode (coop_combat_test
-        // covers that).
-        g->safe_mode = SAFE_MODE_OFF;
-        coop_mode::safe_settings off;
-        off.enabled = false;
-        for( int slot = 2; slot <= coop_players::max_players; ++slot ) {
-            coop_mode::set_remote_settings( slot, off );
-        }
         get_avatar().set_moves( 0 );
         cfg.make_character = [this]( int slot ) {
             const avatar &u = get_avatar();
@@ -338,10 +329,10 @@ TEST_CASE( "coop_p15_protocol_v2_round_trip_and_validation", "[coop_p15]" )
     CHECK_FALSE( decode_hello( encode( h ) ) );
     // A view whose size does not match its dimensions is malformed.
     bytes good_state = encode( s );
-    // view_h: before view_h come the view string (2 + 9 bytes) and the
-    // P1-6c mode fields (16 bytes).
-    // and the weather fields (empty id 2 + 5 * 4 = 22 bytes).
-    good_state[good_state.size() - 22 - 16 - 2 - 9 - 1] = 4;
+    // view_h: after it come the view string (2 + 9 bytes), the shared
+    // pause fields (paused, reason, holder, epoch: 7 bytes) and the weather
+    // fields (empty id 2 + 5 * 4 = 22 bytes).
+    good_state[good_state.size() - 22 - 7 - 2 - 9 - 1] = 4;
     CHECK_FALSE( decode_state( good_state ) );
     s.monsters[0].target_slot = 5;
     CHECK_FALSE( decode_state( encode( s ) ) );

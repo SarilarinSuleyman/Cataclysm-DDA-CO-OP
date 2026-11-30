@@ -178,8 +178,6 @@ class host_session
             uint64_t inputs_old_epoch = 0;  // refused: sent before a transition
             uint64_t pauses = 0;
             uint64_t pause_polls = 0;
-            uint64_t mode_requests = 0;
-            uint64_t settings_received = 0;
         };
         const stats &get_stats() const;
 
@@ -204,8 +202,8 @@ class bot_client
         bool send_pickup( int dx, int dy, const std::string &item = std::string() );
         bool send_open( int dx, int dy );
         bool send_close( int dx, int dy );
-        // P1-6c
-        bool send_settings( const coop_net::settings_msg &s );
+        // Ranged weapons: fire at (tx, ty) relative to the shooter.
+        bool send_fire( int tx, int ty );
         bool send_action( coop_net::input_action a, int dx, int dy,
                           const std::string &item = std::string() );
         // Inputs sent whose result has not arrived yet.

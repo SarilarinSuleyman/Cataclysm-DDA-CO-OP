@@ -109,15 +109,6 @@ struct net_fixture {
         coop_clock::set_intent_provider( &host_input );
         coop_clock::reset();
         coop_mode::reset();
-        // P1-6c: these tests cover real-time play. With Safe Mode off no
-        // player's threat starts the shared combat mode (coop_combat_test
-        // covers that).
-        g->safe_mode = SAFE_MODE_OFF;
-        coop_mode::safe_settings off;
-        off.enabled = false;
-        for( int slot = 2; slot <= coop_players::max_players; ++slot ) {
-            coop_mode::set_remote_settings( slot, off );
-        }
         get_avatar().set_moves( 0 );
         cfg.make_character = []( int slot ) {
             const avatar &u = get_avatar();

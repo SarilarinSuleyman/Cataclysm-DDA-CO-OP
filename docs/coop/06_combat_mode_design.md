@@ -1,5 +1,7 @@
 # Combat mode: real-time exploration and shared turn-based combat
 
+> **Superseded (2026-11-30, P1-6d).** The shared turn-based combat mode described here was implemented in P1-6c and then **removed** at the owner's request: it is not the final design. Play is real time everywhere (vanilla Safe Mode, melee, movement); only ranged aiming and shooting pauses the world for everyone, through the existing shared pause. See `P1-6d_ranged_pause.md`. This document is kept as a record of the earlier design.
+
 - **Status:**
   - Design direction recorded 2026-11-29 (decision **Q11**).
   - The open questions of §5 were answered on 2026-11-29 (decision **Q12**, §8).

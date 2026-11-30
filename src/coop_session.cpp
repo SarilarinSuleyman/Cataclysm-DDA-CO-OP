@@ -217,6 +217,7 @@ class host_session::impl
         // P1-6c shared pause
         bool paused_by_us = false;
         coop_clock::time_point last_contact{};
+        coop_clock::time_point paused_frames_reset{};
         // P1-6c follow-up: combat and death messages for remote players.
         std::unique_ptr<event_subscriber> listener;
         std::map<int, std::string> last_attacker;   // slot -> who hit them last
@@ -251,7 +252,9 @@ class host_session::impl
         void pause_pump();
         void on_mode_change( bool epoch_changed );
         void flush_results();
-        void handle_mode_request( slot_entry &e, const input_msg &m );
+        // P1-6d: ranged weapons (aiming is a shared pause).
+        void handle_aim( slot_entry &e, const input_msg &m );
+        void do_fire( npc &who, const tripoint_bub_ms &target, input_result_msg &r );
         // P1-6c follow-up
         appearance_msg appearance_of( int slot ) const;
         void send_world_info( slot_entry &e, bool world_acted );
@@ -284,10 +287,6 @@ class net_intent_source : public coop_players::intent_source
             it->second.queue.pop_front();
             session.execute( it->second, who, m );
             return coop_players::intent_result::acted;
-        }
-        bool connected() const override {
-            auto it = session.slots.find( slot );
-            return it != session.slots.end() && it->second.connected;
         }
     private:
         host_session::impl &session;
@@ -351,10 +350,12 @@ bool args_valid( const input_msg &m )
             return in_range && !zero && m.item.empty();
         case input_action::pickup:
             return in_range;
-        case input_action::combat_enter:
-        case input_action::combat_exit:
-        case input_action::ignore_threats:
-            return zero && m.item.empty();
+        case input_action::aim_begin:
+        case input_action::aim_end:
+            return zero && m.item.empty() && m.tx == 0 && m.ty == 0;
+        case input_action::fire:
+            return zero && m.item.empty() && ( m.tx != 0 || m.ty != 0 ) &&
+                   std::abs( m.tx ) <= MAX_VIEW_DISTANCE && std::abs( m.ty ) <= MAX_VIEW_DISTANCE;
     }
     return false;
 }
@@ -395,6 +396,10 @@ void host_session::impl::drop_peer( peer_id peer )
         e->connected = false;
         e->peer = 0;
         e->queue.clear();
+        if( coop_mode::paused() && coop_mode::reason() == coop_mode::pause_reason::aiming &&
+            coop_mode::holder() == e->slot ) {
+            coop_mode::leave_pause();       // the aiming player left
+        }
         e->results.clear();
         e->last_state.clear();
         st.disconnects++;
@@ -454,23 +459,6 @@ void host_session::impl::handle( peer_id peer, const bytes &frame )
             drop_peer( peer );
             kicked.insert( peer );
             return;
-        case msg_type::settings: {
-            std::optional<settings_msg> m = decode_settings( frame );
-            slot_entry *e = slot_of_peer( peer );
-            if( !m || e == nullptr ) {
-                malformed( peer );
-                return;
-            }
-            coop_mode::safe_settings ss;
-            ss.enabled = m->safe_mode;
-            ss.proximity = m->proximity;
-            ss.when_driving = m->when_driving;
-            ss.ignore_turns = m->ignore_turns;
-            ss.rules_json = m->rules_json;
-            coop_mode::set_remote_settings( e->slot, ss );
-            st.settings_received++;
-            return;
-        }
         default:
             // Host-to-client message types are never valid from a client.
             malformed( peer );
@@ -667,7 +655,20 @@ void host_session::impl::handle_input( peer_id peer, const input_msg &m )
     // P1-6c: nothing sent while the world is paused, or before the last
     // pause or change of pace, is ever executed.
     if( coop_mode::paused() ) {
-        answer( *e, m.seq, input_status::paused, result_reason::world_paused );
+        // The aiming player's own shot or cancel ends their pause; everything
+        // else is answered "paused" and discarded.
+        const bool own_aim = coop_mode::reason() == coop_mode::pause_reason::aiming &&
+                             coop_mode::holder() == e->slot &&
+                             ( m.action == input_action::fire || m.action == input_action::aim_end );
+        if( !own_aim ) {
+            answer( *e, m.seq, input_status::paused, result_reason::world_paused );
+            return;
+        }
+        if( !args_valid( m ) ) {
+            answer( *e, m.seq, input_status::invalid, result_reason::bad_args );
+            return;
+        }
+        handle_aim( *e, m );
         return;
     }
     if( m.epoch != coop_mode::epoch() ) {
@@ -684,9 +685,9 @@ void host_session::impl::handle_input( peer_id peer, const input_msg &m )
         answer( *e, m.seq, input_status::invalid, result_reason::bad_args );
         return;
     }
-    if( m.action == input_action::combat_enter || m.action == input_action::combat_exit ||
-        m.action == input_action::ignore_threats ) {
-        handle_mode_request( *e, m );
+    if( m.action == input_action::aim_begin || m.action == input_action::aim_end ||
+        m.action == input_action::fire ) {
+        handle_aim( *e, m );
         return;
     }
     if( coop_players::get_life_state( e->slot ) == coop_players::life_state::dead ) {
@@ -708,7 +709,7 @@ void host_session::impl::execute( slot_entry &e, npc &who, const input_msg &m )
 {
     const steady::time_point start = steady::now();
     coop_trace::mark( "h_exec", e.slot, m.seq, static_cast<int>( m.action ), who.get_moves(),
-                      coop_mode::round() );
+                      coop_mode::epoch() );
     map &here = get_map();
     input_result_msg r = make_result( e, m.seq, input_status::applied, result_reason::none );
     const tripoint_bub_ms from = who.pos_bub( here );
@@ -716,11 +717,7 @@ void host_session::impl::execute( slot_entry &e, npc &who, const input_msg &m )
                                  static_cast<int>( m.dy ), 0 );
     switch( m.action ) {
         case input_action::wait:
-            if( coop_mode::in_combat() ) {
-                who.pause();    // combat: wait = end of this player's round
-            } else {
-                who.mod_moves( -100 );
-            }
+            who.mod_moves( -100 );
             break;
         case input_action::move:
             do_move( who, dest, r );
@@ -737,10 +734,10 @@ void host_session::impl::execute( slot_entry &e, npc &who, const input_msg &m )
         case input_action::close_door:
             do_door( who, dest, false, r );
             break;
-        case input_action::combat_enter:
-        case input_action::combat_exit:
-        case input_action::ignore_threats:
-            break;      // handled on arrival (handle_mode_request)
+        case input_action::aim_begin:
+        case input_action::aim_end:
+        case input_action::fire:
+            break;      // handled on arrival (handle_aim)
     }
     const tripoint_abs_ms pos = who.pos_abs();
     r.x = pos.x();
@@ -1019,14 +1016,10 @@ state_msg host_session::impl::build_state( int slot,
     m.players = player_states( slot );
     {
         const coop_mode::view v = coop_mode::current_view();
-        m.mode = static_cast<uint8_t>( v.mode );
-        m.origin = static_cast<uint8_t>( v.origin );
         m.paused = v.paused;
+        m.pause_reason = static_cast<uint8_t>( v.reason );
+        m.pause_holder = v.holder;
         m.epoch = v.epoch;
-        m.round = v.round;
-        m.safe_rounds = static_cast<uint16_t>( std::clamp( v.safe_rounds, 0, 65535 ) );
-        m.exit_rounds = static_cast<uint16_t>( std::clamp( v.exit_rounds, 0, 65535 ) );
-        m.waiting = v.waiting;
         const weather_manager &w = get_weather();
         m.weather = w.weather_id.str();
         m.temperature_mk = static_cast<int32_t>( units::to_kelvin( w.temperature ) * 1000.0f );
@@ -1214,7 +1207,13 @@ void host_session::impl::sync_map( slot_entry &e )
                             }
                             const map_stack items = here.i_at( p );
                             if( !items.empty() ) {
-                                const std::string id = items.begin()->typeId().str();
+                                // A corpse is drawn by the monster it was
+                                // ("corpse_mon_zombie"): send that too, or the
+                                // client shows a generic corpse (gore pile).
+                                const item &top = *items.begin();
+                                const mtype *corpse = top.is_corpse() ? top.get_mtype() : nullptr;
+                                const std::string id = corpse != nullptr ?
+                                                       top.typeId().str() + "|" + corpse->id.str() : top.typeId().str();
                                 auto found = item_index.find( id );
                                 if( found == item_index.end() && item_index.size() < 255 ) {
                                     c.items.push_back( id );
@@ -1295,7 +1294,7 @@ void host_session::start()
         poll_between_ticks();
     } );
     coop_ui::set_sink( p->sink.get() );
-    // P1-6c: the shared pause and combat mode.
+    // The shared pause.
     p->last_contact = coop_clock::now();
     coop_mode::set_change_hook( [this]( bool epoch_changed ) {
         p->on_mode_change( epoch_changed );
@@ -1333,7 +1332,6 @@ void host_session::stop()
     }
     p->deferred.clear();
     for( auto &[s, e] : p->slots ) {
-        coop_mode::forget_player( s );
         coop_players::remove_player( e.id );
         if( e.connected ) {
             p->t.disconnect( e.peer );
@@ -1361,10 +1359,21 @@ void host_session::poll_between_ticks()
 {
     const steady::time_point start = steady::now();
     p->contact();
+    if( coop_mode::paused() ) {
+        // A held pause (a player aiming) has no ticks: the flood counter
+        // restarts every tick length instead.
+        const coop_clock::time_point now = coop_clock::now();
+        if( now - p->paused_frames_reset >= std::chrono::milliseconds( 100 ) ) {
+            p->paused_frames_reset = now;
+            p->frames_this_tick.clear();
+        }
+    }
     p->receive();
-    // Remote players that still have moves act now; then results and
-    // changed states go out without waiting for the tick.
-    coop_players::act_now();
+    // Remote players that still have moves act now (never while paused);
+    // then results and changed states go out without waiting for the tick.
+    if( !coop_mode::paused() ) {
+        coop_players::act_now();
+    }
     p->send_updates( false );
     p->st.between_tick_polls++;
     p->st.between_tick_us += elapsed_us( start );
@@ -1410,18 +1419,24 @@ void host_session::impl::process_event( transport_event &ev )
     }
 }
 
-// ---- P1-6c: shared pause and combat mode -----------------------------------
+// ---- the shared pause and aiming ---------------------------------------------
 
 void host_session::impl::contact()
 {
     last_contact = coop_clock::now();
-    if( !paused_by_us ) {
+    if( paused_by_us ) {
+        // The host's game is running again (it left its screen): one shared
+        // resume. A pause held by an aiming player continues.
+        paused_by_us = false;
+        if( coop_mode::reason() == coop_mode::pause_reason::host_screen ) {
+            coop_mode::leave_pause();
+        }
+    }
+    if( coop_mode::paused() || deferred.empty() ) {
         return;
     }
-    // The game is running again: one shared resume, then the messages that
-    // arrived during the pause are handled in their order.
-    paused_by_us = false;
-    coop_mode::leave_pause();
+    // Messages that arrived while the host was inside a screen are handled
+    // now, in their order.
     std::vector<transport_event> held = std::move( deferred );
     deferred.clear();
     kicked.clear();
@@ -1488,40 +1503,92 @@ void host_session::impl::pause_pump()
     flush_results();
 }
 
-void host_session::impl::handle_mode_request( slot_entry &e, const input_msg &m )
+void host_session::impl::handle_aim( slot_entry &e, const input_msg &m )
 {
-    st.mode_requests++;
     input_result_msg r = make_result( e, m.seq, input_status::applied, result_reason::none );
+    npc *who = dynamic_cast<npc *>( coop_players::find_player( e.slot ) );
+    const bool holds = coop_mode::paused() && coop_mode::reason() == coop_mode::pause_reason::aiming &&
+                       coop_mode::holder() == e.slot;
     switch( m.action ) {
-        case input_action::combat_enter:
-            r.reason = coop_mode::request_manual_combat( e.slot ) ==
-                       coop_mode::request_result::started ? result_reason::combat_started :
-                       result_reason::combat_already;
-            break;
-        case input_action::combat_exit:
-            switch( coop_mode::request_exit( e.slot ) ) {
-                case coop_mode::request_result::ended:
-                    r.reason = result_reason::combat_ended;
-                    break;
-                case coop_mode::request_result::refused_threatened:
-                    r.status = input_status::blocked;
-                    r.reason = result_reason::combat_threatened;
-                    break;
-                default:
-                    r.status = input_status::invalid;
-                    r.reason = result_reason::not_in_combat;
-                    break;
+        case input_action::aim_begin: {
+            const item_location gun = who != nullptr ? who->get_wielded_item() : item_location();
+            if( coop_players::get_life_state( e.slot ) == coop_players::life_state::dead ) {
+                r.status = input_status::invalid;
+                r.reason = result_reason::dead;
+            } else if( coop_mode::paused() ) {
+                r.status = input_status::blocked;
+                r.reason = result_reason::pause_busy;
+            } else if( !gun || !gun->is_gun() ) {
+                r.status = input_status::invalid;
+                r.reason = result_reason::no_gun;
+            } else {
+                // Aiming stops the world for everyone until this player fires
+                // or cancels (or disconnects, or the host ends it).
+                coop_mode::enter_pause( coop_mode::pause_reason::aiming, e.slot );
+                st.pauses++;
+                r.reason = result_reason::aiming;
+                r.text = gun->tname();
             }
             break;
-        case input_action::ignore_threats:
-            r.reason = result_reason::threats_ignored;
-            r.detail = coop_mode::ignore_current_threats( e.slot );
+        }
+        case input_action::aim_end:
+        case input_action::fire:
+            if( !holds ) {
+                // A shot needs its own aim (and so its own pause).
+                r.status = input_status::invalid;
+                r.reason = result_reason::not_aiming;
+                break;
+            }
+            if( m.action == input_action::aim_end ) {
+                coop_mode::leave_pause();
+                break;
+            }
+            if( who == nullptr ) {
+                r.status = input_status::invalid;
+                r.reason = result_reason::dead;
+            } else {
+                const tripoint_bub_ms target = who->pos_bub() + tripoint_rel_ms( static_cast<int>( m.tx ),
+                                               static_cast<int>( m.ty ), 0 );
+                do_fire( *who, target, r );
+            }
+            coop_mode::leave_pause();
             break;
         default:
             break;
     }
     e.results.push_back( r );
     processed_this_tick = true;
+}
+
+// The shot itself: the host's simulation, as for any character (vanilla
+// Character::fire_gun with the wielded gun's current mode).
+void host_session::impl::do_fire( npc &who, const tripoint_bub_ms &target, input_result_msg &r )
+{
+    map &here = get_map();
+    const item_location gun = who.get_wielded_item();
+    if( !gun || !gun->is_gun() ) {
+        r.status = input_status::invalid;
+        r.reason = result_reason::no_gun;
+        return;
+    }
+    if( !gun->ammo_sufficient( &who ) ) {
+        r.status = input_status::blocked;
+        r.reason = result_reason::no_ammo;
+        return;
+    }
+    if( !here.inbounds( target ) || rl_dist( who.pos_bub(), target ) > gun->gun_range( &who ) ) {
+        r.status = input_status::blocked;
+        r.reason = result_reason::out_of_range;
+        return;
+    }
+    if( !who.sees( here, target ) ) {
+        r.status = input_status::blocked;
+        r.reason = result_reason::not_visible;
+        return;
+    }
+    r.detail = who.fire_gun( target, 1 );
+    r.reason = result_reason::fired;
+    r.text = gun->tname();
 }
 
 void log_listener::notify( const cata::event &e )
@@ -1696,10 +1763,14 @@ void host_session::background_poll()
         }
         // The host's game has been inside a screen for longer than the
         // scheduler's pause threshold: the world is stopped. Tell everyone.
+        // (During an aiming player's pause the world is already stopped; the
+        // host's screen only holds the network until the game continues.)
         p->paused_by_us = true;
-        p->st.pauses++;
-        coop_mode::enter_pause();
-        p->send_updates( false );
+        if( !coop_mode::paused() ) {
+            p->st.pauses++;
+            coop_mode::enter_pause( coop_mode::pause_reason::host_screen, coop_players::host_slot );
+            p->send_updates( false );
+        }
     }
     p->pause_pump();
 }
@@ -1798,7 +1869,7 @@ void host_session::impl::send_updates( bool world_acted )
                     me = ps.x * 100000LL + ps.y;
                 }
             }
-            coop_trace::mark( "h_state", s, built.turn, me, built.mode, built.round );
+            coop_trace::mark( "h_state", s, built.turn, me, built.paused ? 1 : 0, built.epoch );
             for( const monster_state &ms : built.monsters ) {
                 coop_trace::mark( "h_mon", s, built.turn, ms.id, ms.x * 100000LL + ms.y, ms.hp );
             }
@@ -2068,11 +2139,6 @@ bool bot_client::send_input( const input_msg &m )
     return t.send( 0, encode( stamped ) );
 }
 
-bool bot_client::send_settings( const settings_msg &s )
-{
-    return t.send( 0, encode( s ) );
-}
-
 bool bot_client::send_move( int dx, int dy )
 {
     input_msg m;
@@ -2099,6 +2165,16 @@ bool bot_client::send_action( input_action a, int dx, int dy, const std::string 
     m.dx = static_cast<int8_t>( dx );
     m.dy = static_cast<int8_t>( dy );
     m.item = item;
+    return send_input( m );
+}
+
+bool bot_client::send_fire( int tx, int ty )
+{
+    input_msg m;
+    m.seq = next_seq++;
+    m.action = input_action::fire;
+    m.tx = static_cast<int16_t>( tx );
+    m.ty = static_cast<int16_t>( ty );
     return send_input( m );
 }
 

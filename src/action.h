@@ -238,8 +238,6 @@ enum action_id : int {
     ACTION_TOGGLE_LANGUAGE_TO_EN,
     /** Ignore the enemy that triggered safemode */
     ACTION_IGNORE_ENEMY,
-    /** Co-op: start or end the shared combat mode */
-    ACTION_COOP_COMBAT,
     /** Whitelist the enemy that triggered safemode */
     ACTION_WHITELIST_ENEMY,
     /** Open workout menu */

@@ -1,12 +1,14 @@
 #include "coop_client.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cstdlib>
 #include <map>
 #include <memory>
 #include <optional>
 #include <set>
 #include <string>
+#include <thread>
 #include <tuple>
 #include <vector>
 
@@ -71,10 +73,12 @@ struct client_state {
     // Inputs sent and not yet answered, and the held-key repeat filter.
     std::set<uint32_t> unanswered;
     input_repeat_filter repeats;
-    // P1-6c: the host epoch to stamp inputs with, and the shared mode.
+    // The host epoch to stamp inputs with, and the shared pause.
     uint32_t epoch = 0;
     bool paused = false;
-    bool settings_sent = false;
+    // Ranged aiming: the answer to our aim_begin, once it arrived.
+    uint32_t aim_seq = 0;
+    std::optional<input_result_msg> aim_answer;
     // P1-6c follow-up: how each player looks, as the host says.
     std::map<int, appearance_msg> looks;
     std::optional<state_msg> state;
@@ -175,9 +179,16 @@ bool write_chunk( const sm_key &k, const map_chunk_msg *c )
                 here.add_field( p, fd, std::max<int>( 1, t.field_intensity ), 0_turns, false );
             }
             if( t.item > 0 && t.item <= c->items.size() ) {
-                const itype_id type( c->items[t.item - 1] );
+                // "type" or, for a corpse, "type|monster" (the host's corpse
+                // of that monster, drawn as on the host).
+                const std::string &entry = c->items[t.item - 1];
+                const size_t bar = entry.find( '|' );
+                const itype_id type( entry.substr( 0, bar ) );
+                const mtype_id corpse_of( bar == std::string::npos ? std::string() : entry.substr( bar + 1 ) );
                 if( type.is_valid() ) {
-                    here.add_item( p, item( type, calendar::turn ) );
+                    const item shown = bar != std::string::npos && corpse_of.is_valid() ?
+                                       item::make_corpse( corpse_of, calendar::turn ) : item( type, calendar::turn );
+                    here.add_item( p, shown );
                     if( t.more_items ) {
                         here.add_item( p, item( type, calendar::turn ) );
                     }
@@ -597,24 +608,12 @@ void apply_state()
     }
     const state_msg &st = *s.state;
     calendar::turn = calendar::turn_zero + time_duration::from_turns( st.turn );
-    // P1-6c: the session's pace and pause state, as the host decided it.
+    // The shared pause, as the host decided it.
     coop_mode::view v;
-    v.mode = st.mode == 1 ? coop_mode::pace::combat : coop_mode::pace::realtime;
-    v.origin = static_cast<coop_mode::combat_origin>( st.origin );
     v.paused = st.paused;
+    v.reason = static_cast<coop_mode::pause_reason>( st.pause_reason );
+    v.holder = st.pause_holder;
     v.epoch = st.epoch;
-    v.round = st.round;
-    v.safe_rounds = st.safe_rounds;
-    v.exit_rounds = st.exit_rounds;
-    v.waiting = st.waiting;
-    const coop_mode::view old = coop_mode::current_view();
-    if( v.mode != old.mode ) {
-        if( v.mode == coop_mode::pace::combat ) {
-            add_msg( m_warning, "Combat mode!  Everyone acts in turns now." );
-        } else {
-            add_msg( m_info, "Back to real time." );
-        }
-    }
     coop_mode::set_client_view( v );
     s.epoch = st.epoch;
     s.paused = st.paused;
@@ -641,14 +640,19 @@ void apply_state()
     s.redraw = true;
 }
 
-void send_input( input_action a, const point_rel_ms &d, const std::string &item_id = std::string() )
+// Returns the sequence number sent, or 0 when nothing was sent.
+uint32_t send_input( input_action a, const point_rel_ms &d,
+                     const std::string &item_id = std::string(),
+                     const point_rel_ms &target = point_rel_ms::zero )
 {
     client_state &s = cs();
-    if( s.paused ) {
+    // The aiming player's own shot or cancel is what ends their pause.
+    const bool own_aim = a == input_action::fire || a == input_action::aim_end;
+    if( s.paused && !own_aim ) {
         // The host decides when the game continues; nothing is queued.
         coop_trace::mark( "c_drop", 2, static_cast<int>( a ) );
         add_msg( m_info, "The game is paused." );
-        return;
+        return 0;
     }
     input_msg m;
     m.seq = s.next_seq;
@@ -657,14 +661,18 @@ void send_input( input_action a, const point_rel_ms &d, const std::string &item_
     m.dx = static_cast<int8_t>( std::clamp( d.x(), -1, 1 ) );
     m.dy = static_cast<int8_t>( std::clamp( d.y(), -1, 1 ) );
     m.item = item_id;
-    if( !s.repeats.should_send( m, input_repeat_filter::clock::now(), s.unanswered.size() ) ) {
+    m.tx = static_cast<int16_t>( target.x() );
+    m.ty = static_cast<int16_t>( target.y() );
+    if( !own_aim && a != input_action::aim_begin &&
+        !s.repeats.should_send( m, input_repeat_filter::clock::now(), s.unanswered.size() ) ) {
         coop_trace::mark( "c_drop", 1, static_cast<int>( a ), m.dx, m.dy, s.unanswered.size() );
-        return;     // an automatic key repeat while the previous input is pending
+        return 0;   // an automatic key repeat while the previous input is pending
     }
     ++s.next_seq;
     s.unanswered.insert( m.seq );
     s.transport->send( 0, encode( m ) );
     coop_trace::mark( "c_send", m.seq, static_cast<int>( a ), m.dx, m.dy, s.unanswered.size() );
+    return m.seq;
 }
 
 std::optional<point_rel_ms> ask_direction( const std::string &prompt, bool allow_here )
@@ -701,18 +709,12 @@ void note_result( const input_result_msg &r )
         case result_reason::world_paused:
             add_msg( m_info, "The game is paused." );
             return;
-        case result_reason::combat_already:
-            add_msg( m_info, "Already in combat mode." );
+        case result_reason::aiming:
+            add_msg( m_info, "You aim your %s.  The game is paused for everyone.", r.text );
             return;
-        case result_reason::combat_threatened:
-            add_msg( m_warning, "Combat mode can't end while someone is in danger." );
-            return;
-        case result_reason::not_in_combat:
-            add_msg( m_info, "Not in combat mode." );
-            return;
-        case result_reason::threats_ignored:
+        case result_reason::fired:
             if( r.detail > 0 ) {
-                add_msg( m_info, r.detail == 1 ? "Ignoring enemy!" : "Ignoring enemies!" );
+                add_msg( m_info, "You fire your %s.", r.text );
             }
             return;
         default:
@@ -735,6 +737,11 @@ void note_result( const input_result_msg &r )
                 { result_reason::not_a_door, "There is no door there." },
                 { result_reason::door_blocked, "Something is in the doorway." },
                 { result_reason::dead, "You are dead." },
+                { result_reason::no_gun, "You are not wielding a ranged weapon." },
+                { result_reason::no_ammo, "You need to reload!" },
+                { result_reason::out_of_range, "That is out of range." },
+                { result_reason::pause_busy, "The game is already paused." },
+                { result_reason::not_aiming, "You are not aiming." },
             };
             auto it = why.find( r.reason );
             if( it != why.end() ) {
@@ -750,21 +757,45 @@ void note_result( const input_result_msg &r )
     }
 }
 
-void send_settings()
+// Defined below: receive and handle what the host sent.
+bool pump_network();
+
+// Ranged weapons: aiming pauses the game for everyone. Ask the host first;
+// once it paused the world, pick the target with the normal look-around
+// cursor, then fire (or cancel, which also ends the pause).
+void fire_weapon()
 {
     client_state &s = cs();
-    if( !s.transport ) {
+    const uint32_t seq = send_input( input_action::aim_begin, point_rel_ms::zero );
+    if( seq == 0 ) {
         return;
     }
-    const coop_mode::safe_settings mine = coop_mode::local_settings();
-    settings_msg m;
-    m.safe_mode = mine.enabled;
-    m.proximity = mine.proximity;
-    m.when_driving = mine.when_driving;
-    m.ignore_turns = mine.ignore_turns;
-    m.rules_json = mine.rules_json;
-    s.transport->send( 0, encode( m ) );
-    s.settings_sent = true;
+    s.aim_seq = seq;
+    s.aim_answer.reset();
+    const auto give_up = std::chrono::steady_clock::now() + std::chrono::seconds( 5 );
+    while( !s.aim_answer && s.running && std::chrono::steady_clock::now() < give_up ) {
+        if( !pump_network() ) {
+            return;
+        }
+        std::this_thread::sleep_for( std::chrono::milliseconds( 5 ) );
+    }
+    s.aim_seq = 0;
+    if( !s.aim_answer || s.aim_answer->reason != result_reason::aiming ) {
+        return;     // refused (the reason was shown) or no answer
+    }
+    // The world is stopped: the host's state with the pause arrives meanwhile.
+    pump_network();
+    g->invalidate_main_ui_adaptor();
+    const std::optional<tripoint_bub_ms> target = g->look_around();
+    if( !s.running ) {
+        return;
+    }
+    const tripoint_rel_ms d = target ? *target - get_avatar().pos_bub() : tripoint_rel_ms::zero;
+    if( target && d.z() == 0 && d.xy() != point_rel_ms::zero ) {
+        send_input( input_action::fire, point_rel_ms::zero, std::string(), d.xy() );
+    } else {
+        send_input( input_action::aim_end, point_rel_ms::zero );
+    }
 }
 
 // Returns true when the player asked to leave.
@@ -809,19 +840,8 @@ bool handle_key()
         case ACTION_LOOK:
             g->look_around();
             return false;
-        case ACTION_COOP_COMBAT:
-            send_input( coop_mode::current_view().mode == coop_mode::pace::combat ?
-                        input_action::combat_exit : input_action::combat_enter, point_rel_ms::zero );
-            return false;
-        case ACTION_IGNORE_ENEMY:
-            send_input( input_action::ignore_threats, point_rel_ms::zero );
-            return false;
-        case ACTION_TOGGLE_SAFEMODE:
-            // The player's own Safe Mode decides whether their threats start
-            // combat mode; the host evaluates it with these settings.
-            g->safe_mode = g->safe_mode == SAFE_MODE_OFF ? SAFE_MODE_ON : SAFE_MODE_OFF;
-            add_msg( m_info, g->safe_mode == SAFE_MODE_OFF ? "Safe mode OFF!" : "Safe mode ON!" );
-            send_settings();
+        case ACTION_FIRE:
+            fire_weapon();
             return false;
         case ACTION_MESSAGES:
             Messages::display_messages();
@@ -849,7 +869,6 @@ void handle_message( const bytes &data, bool &quit )
                 s.slot = w->slot;
                 s.token = w->token;
                 s.epoch = w->epoch;
-                send_settings();
                 add_msg( m_good, "Connected to the co-op host as player %d.", s.slot );
             }
             return;
@@ -871,7 +890,8 @@ void handle_message( const bytes &data, bool &quit )
                             me = ps.x * 100000LL + ps.y;
                         }
                     }
-                    coop_trace::mark( "c_state", st->turn, me, st->mode, st->round, st->monsters.size() );
+                    coop_trace::mark( "c_state", st->turn, me, st->paused ? 1 : 0, st->epoch,
+                                      st->monsters.size() );
                 }
                 s.state = std::move( *st );
                 s.state_dirty = true;
@@ -927,6 +947,9 @@ void handle_message( const bytes &data, bool &quit )
                 coop_trace::mark( "c_result", r->seq, static_cast<int>( r->status ),
                                   static_cast<int>( r->reason ), r->x * 100000LL + r->y );
                 s.unanswered.erase( r->seq );
+                if( s.aim_seq != 0 && r->seq == s.aim_seq ) {
+                    s.aim_answer = *r;
+                }
                 note_result( *r );
             }
             return;
@@ -1010,38 +1033,9 @@ bool run_frame( bool &quit )
     if( !s.running ) {
         return false;
     }
-    for( transport_event &ev : s.transport->poll() ) {
-        switch( ev.kind ) {
-            case transport_event_kind::connected:
-                if( !s.hello_sent ) {
-                    hello_msg h;
-                    h.build = coop_session::local_build_id();
-                    h.content_hash = coop_session::local_content_hash();
-                    h.name = get_avatar().get_name();
-                    h.flags = hello_want_map;
-                    h.token = saved_token();
-                    s.transport->send( 0, encode( h ) );
-                    s.hello_sent = true;
-                }
-                break;
-            case transport_event_kind::disconnected:
-                popup( "The connection to the co-op host was lost." );
-                quit = true;
-                break;
-            case transport_event_kind::message:
-                handle_message( ev.data, quit );
-                break;
-        }
-        if( quit ) {
-            stop();
-            return true;
-        }
-    }
-    if( s.state_dirty ) {
-        s.state_dirty = false;
-        apply_state();
-    } else if( !s.pending_chunks.empty() ) {
-        apply_map();
+    if( !pump_network() ) {
+        quit = true;
+        return true;
     }
     if( s.redraw ) {
         s.redraw = false;
@@ -1071,5 +1065,55 @@ bool run_frame( bool &quit )
     }
     return true;
 }
+
+namespace
+{
+
+// Receives and handles everything the host sent; false when the session
+// ended (connection lost or refused; stop() has run).
+bool pump_network()
+{
+    client_state &s = cs();
+    if( !s.running || !s.transport ) {
+        return false;
+    }
+    bool quit = false;
+    for( transport_event &ev : s.transport->poll() ) {
+        switch( ev.kind ) {
+            case transport_event_kind::connected:
+                if( !s.hello_sent ) {
+                    hello_msg h;
+                    h.build = coop_session::local_build_id();
+                    h.content_hash = coop_session::local_content_hash();
+                    h.name = get_avatar().get_name();
+                    h.flags = hello_want_map;
+                    h.token = saved_token();
+                    s.transport->send( 0, encode( h ) );
+                    s.hello_sent = true;
+                }
+                break;
+            case transport_event_kind::disconnected:
+                popup( "The connection to the co-op host was lost." );
+                quit = true;
+                break;
+            case transport_event_kind::message:
+                handle_message( ev.data, quit );
+                break;
+        }
+        if( quit ) {
+            stop();
+            return false;
+        }
+    }
+    if( s.state_dirty ) {
+        s.state_dirty = false;
+        apply_state();
+    } else if( !s.pending_chunks.empty() ) {
+        apply_map();
+    }
+    return true;
+}
+
+} // namespace
 
 } // namespace coop_client

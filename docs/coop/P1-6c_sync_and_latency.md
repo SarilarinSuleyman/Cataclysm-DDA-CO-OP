@@ -1,5 +1,7 @@
 # P1-6c follow-up: synchronization and perceived latency
 
+> **Status (2026-11-30, P1-6d):** the synchronization fixes below are kept (clock, place, weather, appearance, combat log, deaths, ground items). The Combat Mode items (§2.1, row 1 of the fix table, the combat-round traces and tests) no longer apply: Combat Mode was removed. See `P1-6d_ranged_pause.md`.
+
 - **Branch:** `proto/p1-6c-pause-combat`, on top of `02ec3537`.
 - **Scope:** the eight problems reported after the latest Windows test with a host and a client.
 - **Approach:** measure first (§1), find the code path of each problem (§2), then fix only what the evidence supports (§3).

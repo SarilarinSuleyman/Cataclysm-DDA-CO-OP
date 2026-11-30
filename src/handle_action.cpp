@@ -31,8 +31,6 @@
 #include "color.h"
 #include "construction.h"
 #include "coop_clock.h"
-#include "coop_mode.h"
-#include "coop_players.h"
 #include "creature_tracker.h"
 #include "cursesdef.h"
 #include "damage.h"
@@ -2946,27 +2944,8 @@ bool game::do_regular_action( action_id &act, avatar &player_character,
             break;
         }
 
-        case ACTION_COOP_COMBAT:
-            if( !coop_mode::active() ) {
-                add_msg( m_info, _( "Combat mode is part of co-op play." ) );
-            } else if( coop_mode::in_combat() ) {
-                if( coop_mode::request_exit( coop_players::host_slot ) ==
-                    coop_mode::request_result::refused_threatened ) {
-                    add_msg( m_warning, _( "Combat mode can't end while someone is in danger." ) );
-                }
-            } else {
-                coop_mode::request_manual_combat( coop_players::host_slot );
-            }
-            break;
-
         case ACTION_IGNORE_ENEMY:
-            if( coop_mode::active() ) {
-                // Co-op P1-6c: ignored by this player only.
-                const int n = coop_mode::ignore_current_threats( coop_players::host_slot );
-                if( n > 0 ) {
-                    add_msg( m_info, n == 1 ? _( "Ignoring enemy!" ) : _( "Ignoring enemies!" ) );
-                }
-            } else if( safe_mode == SAFE_MODE_STOP ) {
+            if( safe_mode == SAFE_MODE_STOP ) {
                 add_msg( m_info, _( "Ignoring enemy!" ) );
                 for( auto &elem : player_character.get_mon_visible().new_seen_mon ) {
                     monster &critter = *elem;

@@ -1,5 +1,7 @@
 # P1-6c: shared pause, Safe Mode as threat detection, shared combat mode
 
+> **Status (2026-11-30, P1-6d): the combat-mode part of this step was removed.** The shared pause (§ on the pause, epoch, "paused" answers) is kept and is now also used for ranged aiming. Safe Mode is vanilla again (no threat detection for the session, no settings message), and there are no combat rounds, round timeouts or manual combat key. See `P1-6d_ranged_pause.md` for the current design. This report is kept as a record.
+
 - **Branch:** `proto/p1-6c-pause-combat`, from `proto/p1-6-windows-package` (`32bd5490`). Earlier P1-6 branches are unchanged.
 - **Scope:** the owner's request of 2026-11-30 (shared pause; Safe Mode redesign; shared turn-based combat; automatic and manual entry and exit; input and network handling; UI; tests with 1, 2 and 4 players).
 - **Design basis:** `06_combat_mode_design.md`, decisions Q11–Q15. This step **implements** that design. Where the new request refines it, the refinement is listed in §9 and nothing else changed silently.
