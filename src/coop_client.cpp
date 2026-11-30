@@ -741,7 +741,6 @@ void note_result( const input_result_msg &r )
                 { result_reason::no_ammo, "You need to reload!" },
                 { result_reason::out_of_range, "That is out of range." },
                 { result_reason::pause_busy, "The game is already paused." },
-                { result_reason::not_aiming, "You are not aiming." },
             };
             auto it = why.find( r.reason );
             if( it != why.end() ) {
@@ -780,8 +779,15 @@ void fire_weapon()
         std::this_thread::sleep_for( std::chrono::milliseconds( 5 ) );
     }
     s.aim_seq = 0;
-    if( !s.aim_answer || s.aim_answer->reason != result_reason::aiming ) {
-        return;     // refused (the reason was shown) or no answer
+    if( !s.aim_answer ) {
+        // No answer in time: if the host did pause for us after all, end
+        // that pause (otherwise the host answers "not aiming", silently).
+        send_input( input_action::aim_end, point_rel_ms::zero );
+        add_msg( m_info, "The co-op host did not answer; aiming cancelled." );
+        return;
+    }
+    if( s.aim_answer->reason != result_reason::aiming ) {
+        return;     // refused (the reason was shown)
     }
     // The world is stopped: the host's state with the pause arrives meanwhile.
     pump_network();

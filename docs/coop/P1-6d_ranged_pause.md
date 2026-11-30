@@ -58,7 +58,7 @@ A remote player's character lives on the host, so the client asks the host to pa
 2. The host checks that the character is alive, that nobody else already holds a pause, and that a gun is wielded. It then enters the shared pause with **reason `aiming`** and **holder** = that player's slot, and answers `aiming`.
 3. The client waits for that answer (up to 5 s, still receiving the host's messages), then opens the normal look-around cursor to pick a target.
 4. The client sends one of:
-   - `fire` with the target offset (`tx`, `ty`). The host validates the gun, ammo, range and visibility, then runs the vanilla `Character::fire_gun` with the gun's current mode. It answers `fired` (detail = shots), or the reason it refused (`no_gun`, `no_ammo`, `out_of_range`, `not_visible`). The pause ends either way.
+   - `fire` with the target offset (`tx`, `ty`). The host validates the gun, ammo, range and visibility, then runs the vanilla `Character::fire_gun` with the gun's current fire mode (single, burst or auto shots, as an NPC fires it). It answers `fired` (detail = shots), or the reason it refused (`no_gun`, `no_ammo`, `out_of_range`, `not_visible`). The pause ends either way.
    - `aim_end` if the player cancelled. The pause ends.
 
 While the aiming pause holds:
@@ -70,7 +70,8 @@ While the aiming pause holds:
 - **Others cannot take over:** a second `aim_begin` is answered "paused" (or `pause_busy` if it raced the first).
 - **A `fire` / `aim_end` outside a held aim** is refused (`not_aiming`). Every shot needs its own aim, and so its own pause.
 - **The aiming player disconnecting** ends the pause.
-- **The host opening a screen during the aim** keeps the aiming pause, and messages are held until the host's game continues. Returning from the screen does not end the aim.
+- **The host opening a screen during the aim** keeps the aiming pause, and messages are held until the host's game continues. Returning from the screen does not end the aim. A shot or cancel the aiming player sends while the host's screen is open is kept and applied as soon as the host's game continues, so it still ends the pause.
+- **Stopping the host session** (the host's game ends) ends any pause.
 
 ### 2.3 Indicator
 
@@ -109,10 +110,21 @@ Clients and hosts must be the same build: the handshake already checks this.
 
 - **Simplified client targeting.** The client's cursor is the look-around view, not the full vanilla targeting UI:
   - no aim levels or fire-mode switch;
-  - one shot (or one burst of the current mode) per aim;
+  - one trigger pull (the gun's current fire mode) per aim, and the client cannot switch fire modes;
   - the hit chance is the host's.
-- **The host's vanilla Safe Mode can pause everyone.** The host's Safe Mode is now vanilla, so its blocking prompts ("Monster spotted — really move?", the auto-peek look-around) are host screens, and like any host screen they pause everyone after 250 ms. That is the existing shared-pause rule. If it proves disruptive, the host can turn Safe Mode off; a co-op guard could be added back on request.
-- **A slow network slows the shot.** The client's 5 s wait for `aiming` is a plain timeout; on a very slow link the client may give up while the host has already paused. The host then still holds the pause, which the client ends with its next `f`/Esc, a disconnect, or the host's Esc.
+- **The host's vanilla Safe Mode can pause everyone.** Safe Mode applies only to the host's own character; remote players' characters never stop for it. Only the host's blocking Safe Mode screens become a shared pause, after 250 ms, like any host screen:
+  1. the **auto-peek** look-around (`avatar_action::move`): the host steps, Safe Mode is ON, a new hostile comes into view, and the host is not running or hauling;
+  2. the **"<monster> spotted!" query** (`cancel_activity_or_ignore_query`), only while the host has an activity: stop or ignore;
+  3. the **"Cancel auto move?" query**, only while the host is auto-travelling.
+
+  These do not pause anyone:
+  - Safe Mode's "stopped" state: the host's next actions are refused with a message, and there is no screen;
+  - its log messages;
+  - Auto Safe Mode.
+
+  This is the intended rule (a host screen pauses everyone), so nothing was changed. The likely practical effect is a short shared pause when the host walks into view of a new hostile with Safe Mode ON. If that proves disruptive, the host can turn Safe Mode off, or the auto-peek can later be skipped when other players are connected.
+- **A slow network slows the shot.** The client waits up to 5 s for the host's `aiming` answer. If none arrives it sends `aim_end`, so a pause the host started late is ended at once (the host answers `not_aiming` if it never paused).
+- **A client that hangs without disconnecting** while aiming leaves the pause on until its connection drops or the host presses Esc.
 
 ---
 
@@ -186,7 +198,8 @@ The pause indicator text is now `GAME PAUSED`. The Combat Mode half of the old-i
 | `coop_p16d_aiming_pauses_the_world_for_everyone` (2 and 4 players) | `aim_begin` pauses everyone with reason and holder; indicator on host and client; 10 s held with no world time, no movement; others' inputs answered "paused"; cancel resumes everyone with no catch-up. |
 | `coop_p16d_firing_shoots_on_the_host_and_resumes` | The shot is executed by the host (ammo used, `fired`); the pause ends; a shot without a new aim is refused. |
 | `coop_p16d_aiming_refusals_and_disconnect` | No gun; another player cannot take over, cancel or fire; out of range; the holder disconnecting resumes; a host screen during an aim keeps the aim pause. |
+| `coop_p16d_aim_pause_never_outlives_its_owner` | A shot or cancel sent while the host is inside a screen is applied when the host's game continues and ends the pause; stopping the session ends the pause. |
 | `coop_p16d_client_map_loading_files_submaps_at_the_right_place` | §3 |
 | `coop_p16d_corpse_is_sent_with_its_monster` | §4 |
 
-**Updated fixtures:** the gameplay and net fixtures no longer set Safe Mode settings. The state byte-offset test accounts for the 7-byte pause fields.
+**Updated fixtures:** the gameplay and net fixtures no longer set Safe Mode settings. The P1-6 client fixture now clears its spawned character, as the other fixtures do: a random trait could make a step cheaper than 100 moves, which made `coop_p16_client_input_is_handled_between_ticks` depend on the random seed and test order. The state byte-offset test accounts for the 7-byte pause fields.

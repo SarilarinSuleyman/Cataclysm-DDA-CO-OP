@@ -884,3 +884,73 @@ TEST_CASE( "coop_p16d_corpse_is_sent_with_its_monster", "[coop_p16c][coop_p16d]"
     REQUIRE( shown.get_mtype() != nullptr );
     CHECK( shown.get_mtype()->id == mtype_id( "mon_zombie" ) );
 }
+
+// The aiming player's shot or cancel sent while the host is inside a screen
+// is kept and applied when the host's game continues (the pause cannot be
+// left on); and stopping the session ends any pause.
+TEST_CASE( "coop_p16d_aim_pause_never_outlives_its_owner", "[coop_p16c][coop_p16d]" )
+{
+    for( const input_action last : {
+             input_action::fire, input_action::aim_end
+         } ) {
+        CAPTURE( static_cast<int>( last ) );
+        pause_fixture fx;
+        fx.start( 3 );
+        Character &p2 = fx.player( 2 );
+        arm_shooter( p2, itype_glock_19 );
+        monster &z = fx.zombie_near( 2, point_rel_ms( 4, 0 ) );
+        pause_fixture::hold( z );
+        fx.turn();
+        const int ammo0 = p2.get_wielded_item()->ammo_remaining( );
+        bot_client &shooter = fx.bot( 2 );
+        shooter.send_action( input_action::aim_begin, 0, 0 );
+        fx.host_poll();
+        REQUIRE( coop_mode::holder() == 2 );
+        // The host opens a menu during the aim ...
+        fx.time.advance( ms( 500 ) );
+        fx.host->background_poll();
+        // ... and the shot (or cancel) arrives while it is open.
+        shooter.results.clear();
+        if( last == input_action::fire ) {
+            shooter.send_fire( 4, 0 );
+        } else {
+            shooter.send_action( input_action::aim_end, 0, 0 );
+        }
+        fx.pump();
+        for( int i = 0; i < 10; ++i ) {
+            fx.time.advance( ms( 16 ) );
+            fx.host->background_poll();
+        }
+        fx.pump();
+        CHECK( coop_mode::paused() );               // nothing runs inside the screen
+        CHECK( p2.get_wielded_item()->ammo_remaining( ) == ammo0 );
+        CHECK( shooter.results.empty() );
+        // The host's game continues: the held shot or cancel ends the pause.
+        fx.host_poll();
+        CHECK_FALSE( coop_mode::paused() );
+        REQUIRE( last_result( shooter ) );
+        if( last == input_action::fire ) {
+            CHECK( last_result( shooter )->reason == result_reason::fired );
+            CHECK( p2.get_wielded_item()->ammo_remaining( ) == ammo0 - 1 );
+        } else {
+            CHECK( last_result( shooter )->status == input_status::applied );
+            CHECK( p2.get_wielded_item()->ammo_remaining( ) == ammo0 );
+        }
+        fx.turn();
+        for( std::unique_ptr<bot_client> &b : fx.bots ) {
+            REQUIRE( b->last_state );
+            CHECK_FALSE( b->last_state->paused );
+        }
+    }
+    // Stopping the session (the host's game ends) during an aim.
+    pause_fixture fx;
+    fx.start( 2 );
+    arm_shooter( fx.player( 2 ), itype_glock_19 );
+    fx.turn();
+    fx.bot( 2 ).send_action( input_action::aim_begin, 0, 0 );
+    fx.host_poll();
+    REQUIRE( coop_mode::paused() );
+    fx.host->stop();
+    fx.host.reset();
+    CHECK_FALSE( coop_mode::paused() );
+}

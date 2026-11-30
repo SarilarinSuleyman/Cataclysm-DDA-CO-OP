@@ -4,7 +4,7 @@
 
 // Co-op diagnostics (P1-6c follow-up): a timestamped event trace for
 // measuring the input -> host -> simulation -> client -> screen pipeline,
-// combat rounds and monster synchronization.
+// the shared pause and monster synchronization.
 //
 // Off unless the environment variable CATA_COOP_TRACE names a file. Each line
 // is "<monotonic ns> <event> <values...>"; use one file per process. The clock is shared

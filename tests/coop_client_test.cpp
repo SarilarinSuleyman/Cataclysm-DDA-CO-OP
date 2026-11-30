@@ -93,6 +93,11 @@ struct client_fixture {
             npc &guy = spawn_npc( get_avatar().pos_bub().xy() + point_rel_ms( 3, 3 * ( slot - 2 ) ),
                                   "test_talker" );
             guy.set_attitude( NPCATT_NULL );
+            // A plain character (no random traits or stats): the tests count
+            // moves, and a random trait can make a step cheaper than 100.
+            const tripoint_abs_ms spawned = guy.pos_abs();
+            clear_character( guy );
+            guy.setpos( spawned, false );
             return &guy;
         };
     }

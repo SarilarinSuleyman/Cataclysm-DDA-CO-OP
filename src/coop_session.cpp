@@ -1326,10 +1326,9 @@ void host_session::stop()
         get_event_bus().unsubscribe( p->listener.get() );
         p->listener.reset();
     }
-    if( p->paused_by_us ) {
-        p->paused_by_us = false;
-        coop_mode::leave_pause();
-    }
+    // No pause outlives the session (a host screen's or a player's aim).
+    p->paused_by_us = false;
+    coop_mode::leave_pause();
     p->deferred.clear();
     for( auto &[s, e] : p->slots ) {
         coop_players::remove_player( e.id );
@@ -1432,8 +1431,28 @@ void host_session::impl::contact()
             coop_mode::leave_pause();
         }
     }
-    if( coop_mode::paused() || deferred.empty() ) {
+    if( deferred.empty() ) {
         return;
+    }
+    if( coop_mode::paused() ) {
+        // A player's aiming pause continues after the host's screen closed:
+        // only that player's shot or cancel, held while the host was in the
+        // screen, is handled now (it ends the pause); everything else waits
+        // until the game runs again.
+        std::vector<transport_event> held = std::move( deferred );
+        deferred.clear();
+        kicked.clear();
+        for( transport_event &ev : held ) {
+            if( coop_mode::paused() && ev.kind == transport_event_kind::message &&
+                peek_type( ev.data ) == msg_type::input ) {
+                process_event( ev );
+            } else {
+                deferred.push_back( std::move( ev ) );
+            }
+        }
+        if( coop_mode::paused() || deferred.empty() ) {
+            return;
+        }
     }
     // Messages that arrived while the host was inside a screen are handled
     // now, in their order.
@@ -1487,6 +1506,16 @@ void host_session::impl::pause_pump()
             peek_type( ev.data ) == msg_type::input ) {
             slot_entry *e = slot_of_peer( ev.peer );
             std::optional<input_msg> m = decode_input( ev.data );
+            if( e != nullptr && m && m->seq > e->last_seq &&
+                coop_mode::reason() == coop_mode::pause_reason::aiming &&
+                coop_mode::holder() == e->slot &&
+                ( m->action == input_action::fire || m->action == input_action::aim_end ) ) {
+                // The aiming player's shot or cancel while the host is in a
+                // screen: kept, and handled as soon as the host's game
+                // continues (it ends the aiming pause).
+                deferred.push_back( std::move( ev ) );
+                continue;
+            }
             if( e != nullptr && m && m->seq > e->last_seq ) {
                 // Answered at once, never queued: nothing typed during the
                 // pause runs after it.
@@ -1586,7 +1615,9 @@ void host_session::impl::do_fire( npc &who, const tripoint_bub_ms &target, input
         r.reason = result_reason::not_visible;
         return;
     }
-    r.detail = who.fire_gun( target, 1 );
+    // The gun's current fire mode (single, burst, auto), as an NPC fires it.
+    gun_mode mode = gun->gun_current_mode();
+    r.detail = who.fire_gun( here, target, std::max( 1, mode.qty ), *mode, item_location() );
     r.reason = result_reason::fired;
     r.text = gun->tname();
 }
