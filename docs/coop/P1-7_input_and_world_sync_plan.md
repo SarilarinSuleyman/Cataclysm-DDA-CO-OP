@@ -377,3 +377,63 @@ Five of the seven fail with the changes disabled; the two preservation tests pas
 | `coop_p15_fast_character_moves_normally` | kept two moves in flight | keeps one in flight and reacts within the turn, as the real client's held-key repeat does; still ≥ 18 steps in 10 turns with nothing superseded |
 
 Sending moves together (or keeping two in flight) is exactly what P1-7 changes: the newer move replaces the waiting one.
+
+---
+
+## 9. Windows validation follow-up: two findings (investigation only)
+
+### 9.1 Multi-tile walk after killing a zombie: the host's own keyboard type-ahead
+
+**Observed:** repeated attack presses during a fight; after the zombie died, the character walked 6–7 tiles in a row.
+
+**Remote players (client): no accumulation.**
+- A client's bump attack is an ordinary `move` input; the host turns it into an attack when a hostile monster is on the tile. It therefore goes through the P1-7 rule of one pending movement per player.
+- Mouse clicks on a client do nothing: `SELECT` is not a client action.
+- **Probe** (in-process, real scheduler):
+  - a remote player presses toward a zombie every 200 ms for 6 turns;
+  - 29 presses gave 13 attacks and 16 inputs answered `superseded`;
+  - after the zombie died: **exactly 1 step**, the pending press.
+
+**The host's own character: accumulation confirmed.**
+- The scheduler reads the host's keyboard only while the host character has moves (`coop_clock::run_player_phase`, `while( u.get_moves() > 0 )`).
+- While it pays off an action (an attack, about one turn), presses are not read. They stay in the input buffer and are replayed one action per turn.
+- **Live check:** 6 presses within 0.3 s gave 6 steps, one per second; the last was 4.6 s after the final key.
+- **In combat:** presses made during the fight become steps once the zombie is dead.
+- **Mouse on the host:** a vanilla left click on a map tile also sets an auto-travel destination, which can walk several tiles.
+- This is vanilla CDDA input behaviour: every buffered key is one action. In single-player it plays out instantly; in real time it plays out over seconds.
+
+**Not fixed, because there is no small safe fix.** The input layer cannot inspect buffered key events or put them back, and vanilla `handle_action()` always reads its own key. Options for a decision:
+
+| Option | What it does | Cost |
+|---|---|---|
+| (a) | Discard host keys buffered while the host character could not act | Small, but also drops typed-ahead non-movement keys and the latest intent |
+| (b) | Read the host's keys during the wait too; keep only the latest movement and run it through `avatar_action::move` | Moderate; non-movement keys need separate handling |
+| (c) | Add a push-back queue to `input_manager` (SDL, ncurses, Windows console) and apply the remote-player rule to the host | Largest; a general input change |
+
+### 9.2 Disconnect and reconnect: current prototype behaviour (by design, unchanged)
+
+**On disconnect** (`drop_peer`):
+- the character stays in the world and keeps being simulated (decision Q3);
+- the slot stays reserved for a reconnect with its token;
+- the character's queued inputs are cleared, and an aim pause it held ends;
+- other players see it as disconnected.
+
+**Reconnect** works only with the slot's token:
+- The client keeps the token in memory (`saved_token()`). It survives leaving and rejoining within the same game process, but not closing the game.
+- A reopened client has no token, so it joins as a **new player**: next free slot, new character.
+- The host then shows both remote characters. Confirmed live: the client rejoined as player 3, and player 2's character stayed.
+
+**Visibility of the old character:**
+- Every player in the host's state, connected or not, is listed to all clients.
+- A client mirrors a listed player only if it is alive and inside the client's loaded map (about 60 tiles around it), and draws it only where the client's character can see (light).
+- Live, the new player 3 did see the old player 2.
+- If it is not seen, the likely reasons are distance (outside the loaded map), darkness, or the old character having died while unattended.
+
+**Slot limit:**
+- Reserved slots are never freed during a hosting session.
+- Each "reopen as new player" uses one of the 3 remote slots.
+- After 3 such reopens, new joins are refused ("session full") until the host stops and starts hosting again.
+
+**Possible later work, not in P1-7:**
+- keep the reconnect token on disk on the client (per host), so a reopened client takes back its slot and character;
+- a host-side option to free a disconnected player's slot.
