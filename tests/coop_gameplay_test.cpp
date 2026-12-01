@@ -487,14 +487,29 @@ TEST_CASE( "coop_p15_fast_character_moves_normally", "[coop_p15]" )
     bot_client &c = *s.clients[0];
     const tripoint_abs_ms start = character_of( c ).pos_abs();
     int sent = 0;
-    for( int t = 0; t < 10; ++t ) {
-        // A normal client: keeps two moves in flight.
-        while( c.in_flight() < 2 ) {
+    // A normal client: sends the next step as soon as the previous one was
+    // answered (P1-7: one movement waits per player; a second one sent before
+    // the first ran would replace it). It reacts within the turn: the
+    // scheduler asks the host for an action every tick.
+    struct reactive_host : coop_clock::intent_provider {
+        std::function<void()> react;
+        coop_clock::action_result act( avatar & ) override {
+            react();
+            return coop_clock::action_result::idle;
+        }
+    } reactive;
+    reactive.react = [&]() {
+        c.pump();
+        while( c.in_flight() < 1 ) {
             c.send_move( 1, 0 );
             ++sent;
         }
+    };
+    coop_clock::set_intent_provider( &reactive );
+    for( int t = 0; t < 10; ++t ) {
         fx.turn( s.clients );
     }
+    coop_clock::set_intent_provider( &fx.host_input );
     for( int t = 0; t < 3; ++t ) {
         fx.turn( s.clients );
     }
@@ -925,7 +940,11 @@ TEST_CASE( "coop_p15_doors", "[coop_p15]" )
     CHECK( here.ter( east ) == closed );
     // Walking into a closed door opens it (vanilla behaviour), then walks.
     const tripoint_abs_ms before = me.pos_abs();
+    // (P1-7: the second step is sent once the first ran; sent together, the
+    // second would replace the first.)
     c.send_move( -1, 0 );
+    fx.turn( s.clients );
+    fx.turn( s.clients );
     c.send_move( -1, 0 );
     for( int t = 0; t < 3; ++t ) {
         fx.turn( s.clients );

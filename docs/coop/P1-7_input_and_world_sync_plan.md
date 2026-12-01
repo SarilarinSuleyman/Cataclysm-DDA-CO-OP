@@ -265,3 +265,115 @@ Run the tests in §5, then a live Windows host + client session (owner).
 - **Changing input semantics can feel worse if the rules are wrong.** That is why step 1 measures first, and why the new behaviour is checked against the host avatar's own pacing.
 - **More frequent or more complete map syncs cost bandwidth and host CPU.** Changes are rate-limited and measured with the existing bench tests.
 - **Protocol changes need matching host and client builds.** The handshake already enforces this.
+
+---
+
+## 7. Step 1 results (measurement, Linux, live host + client)
+
+**Setup:**
+- a live host and a live client in tmux, with keys sent to the client;
+- both processes run with `CATA_COOP_TRACE`;
+- a local TCP proxy can hold client → host data for 300 ms;
+- remote character speed 100–121, so about 0.9–1 s of real time per step.
+
+**Trace events** (trace only: active only when `CATA_COOP_TRACE` is set; no behaviour change):
+
+| Event | Process | Records |
+|---|---|---|
+| `h_queue` | host | input queued: queue depth, the character's moves |
+| `h_moves` | host | a remote player's moves after each tick's refill |
+| `h_sync` | host | each map sync |
+| `h_has` | host | every field in each synced chunk |
+| `h_field` | host | field changes sent |
+| `c_field` | client | fields written by a chunk, and what the tile had before |
+| `foot` | both | a footprint made: by a monster or a character, and where |
+
+### Where the time goes (median ms; p90 where it matters)
+
+| Stage | Single tap | Rapid taps | Held key | 300 ms stall | Busy host (150 ms freeze / 500 ms) |
+|---|---|---|---|---|---|
+| key → send | 0.1 | 0.1 | 0.1 | 0.1 | 0.1 |
+| send → host receive | 6 | 9 | 8 | 262 (the stall) | 10, p90 147 (the freeze) |
+| wait behind earlier inputs | 0 | 0, p90 979 | 0 | 0 | 0 |
+| wait for moves (action cost) | 0 | 1030 | 515 | 0 | 0 |
+| host execution | 0.1 | 0.1 | 0.1 | 0.1 | 0.1 |
+| execute → client position | **30** | 26 | 28 | 14 | 26 |
+| position → drawn | 3 | 5 | 3 | 5 | 3 |
+| key → drawn | 39 | 1063, p90 2235 | 563 | 281 | 40, p90 161 |
+
+### Causes confirmed
+
+- **Network and host polling are small:** 0–17 ms, plus any stall or host freeze.
+- **The client adds a near-constant ~30 ms:** it read the network only between 30 ms key waits.
+- **The action cost dominates the variable latency:** 0–1.2 s waiting for moves.
+- **Movement queueing causes the late movement:**
+  - 4 quick taps ran 4 steps, the last 2.1 s after the player stopped;
+  - 3 inputs delivered together after a stall ran as a 2-step burst, then a trailing step 1.2 s later.
+- **Banked moves give a quick double step** after idling (the vanilla "act while moves > 0" rule). Left unchanged.
+
+### Footprints
+
+**Host side and transfer work:**
+- **In-process, real game turns:** with zombie AI and both creature-tick modes, all 19 host footprint tile-turns were in the client's chunks after the turn.
+- **Live:** a host footprint was present at the next sync 2.5 ms after it was made, and was written on the client 10 ms later.
+
+**Defect found:**
+- The client moved its creature copies with `setpos`, which ran vanilla footprint logic on the client's own map.
+- Effects never expire on the client, so copies kept `bloody_feet` for good.
+- Live, the client made footprints the host never made, and had its own before the host's arrived.
+- These local fields were wiped whenever the host resent that area, so the client showed footprints that diverged from the host's and flickered.
+
+**Not reproduced here:** zombie footprints *missing* on the client. Staging a zombie walking through blood live was not possible in this environment (dark shelter, debug UI, dogs that grab).
+
+## 8. Step 2 changes
+
+1. **Client reads the network during its key wait** (`src/coop_client.cpp`).
+   - The client's own key wait is split into 8 ms slices. The input layer's existing background hook handles the host's messages between slices, and redraws when something changed.
+   - The wait still blocks on input; the client idles at about 1% CPU.
+   - Only that wait polls: screens opened by a key (look around, menus) do not.
+   - A connection lost during the wait ends the session through `run_frame()`, as before.
+2. **One pending movement per player** (`src/coop_session.cpp`, `src/coop_net.h`).
+   - A new `move` removes a `move` that has not run yet. The removed one is answered `superseded`, with the new reason `newer_move` (33).
+   - The new move is queued at the end, so other actions keep their place and order: wait, doors, pickup, attack, aim and fire.
+   - Pause, epoch, stale expiry, the rate limit and disconnect handling are unchanged.
+   - Not changed: banked moves, the repeat-filter window, the action-cost model.
+3. **Client creature copies make no footprints** (`src/creature.cpp`).
+   - `leave_bloody_footprint` and `check_bloody_feet` return at once in a co-op client process.
+   - The host is unchanged and authoritative; its footprints reach the client in the map chunks.
+
+### After (same live scenarios)
+
+| | Before | After |
+|---|---|---|
+| Single tap, key → drawn (median, p90) | 39, 42 | **18, 28** |
+| Execute → client position (median) | 30 | **9** |
+| Idle double tap, key → drawn (median) | 95 | 24 |
+| Rapid 4 taps: steps / last step after release | 4 / 2.1 s | **2–3 / ≤ 0.76 s** (only the latest intent) |
+| 3 inputs during a 300 ms stall | 3 steps: burst of 2, then +1.2 s | **1 step**, when the stall ends |
+| Held key: steps after release | 0–1 | 0–1 (unchanged) |
+| Busy host, key → drawn (median, p90) | 40, 161 | **26**, 155 (p90 = the host freeze) |
+
+**Tests:** `tests/coop_input_sync_test.cpp`, 7 tests, tagged `[coop_p17][coop_p16c]` so the Windows CI tag list runs them.
+
+| Test | Covers |
+|---|---|
+| Rapid moves | only the latest runs; the others are answered `superseded` / `newer_move` |
+| Ordering | non-movement actions keep their order and are never replaced |
+| Held key, then release | at most one step after release |
+| Stall | moves delivered together make one step |
+| Pause and aiming | unaffected |
+| Client creature copies | make no footprints or bloody feet |
+| Host footprints | still made, and written into the client's map |
+
+Five of the seven fail with the changes disabled; the two preservation tests pass either way.
+
+**Existing tests adapted to the new movement rule** (setup only; every assertion unchanged):
+
+| Test | Old setup | New setup |
+|---|---|---|
+| `coop_p14_two_players_input_is_host_authoritative` | 3 moves sent in one burst | each move sent once the previous one ran, as a client does |
+| `coop_p14_four_players_each_get_their_own_state` | 2 moves per player in one burst | same change |
+| `coop_p15_doors` | two moves into a door sent together | the second sent after the first ran |
+| `coop_p15_fast_character_moves_normally` | kept two moves in flight | keeps one in flight and reacts within the turn, as the real client's held-key repeat does; still ≥ 18 steps in 10 turns with nothing superseded |
+
+Sending moves together (or keeping two in flight) is exactly what P1-7 changes: the newer move replaces the waiting one.

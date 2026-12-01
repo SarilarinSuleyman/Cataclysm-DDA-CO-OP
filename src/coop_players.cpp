@@ -7,6 +7,7 @@
 #include "character.h"
 #include "coop_clock.h"
 #include "coop_events.h"
+#include "coop_trace.h"
 #include "game.h"
 #include "map.h"
 #include "npc.h"
@@ -356,6 +357,8 @@ static void tick_players( int tick_in_turn, int ticks_per_turn )
             st.moves_capped += who->get_moves() - cap;
             who->set_moves( cap );
         }
+        // P1-7 measurement: moves after this tick's refill.
+        coop_trace::mark( "h_moves", entry.slot, who->get_moves(), share, tick_in_turn );
         act_on_intents( entry, *who );
     }
 }

@@ -150,6 +150,10 @@ bool write_chunk( const sm_key &k, const map_chunk_msg *c )
         for( int x = 0; x < chunk_size; ++x ) {
             const tripoint_bub_ms p = origin + tripoint_rel_ms( x, y, 0 );
             here.i_clear( p );
+            // P1-7 measurement: the field this tile had before the chunk
+            // (to see fields the client made itself, or stale ones).
+            const field_type_id old_field = coop_trace::enabled() ?
+                                            here.field_at( p ).displayed_field_type() : field_type_id();
             here.clear_fields( p );
             if( here.tr_at( p ).loadid ) {
                 here.remove_trap( p );
@@ -177,6 +181,16 @@ bool write_chunk( const sm_key &k, const map_chunk_msg *c )
             const field_type_id fd( static_cast<int>( t.field ) );
             if( t.field != 0 && t.field < field_type::count() ) {
                 here.add_field( p, fd, std::max<int>( 1, t.field_intensity ), 0_turns, false );
+            }
+            if( coop_trace::enabled() ) {
+                const field_type_id now_field = here.field_at( p ).displayed_field_type();
+                // Every tile with a field before or after the write: a field
+                // the client had that the host did not send was made locally.
+                if( now_field || old_field ) {
+                    const tripoint_abs_ms a = here.get_abs( p );
+                    coop_trace::mark( "c_field", a.x() * 100000LL + a.y(), a.z(), now_field.to_i(),
+                                      old_field.to_i(), get_avatar().sees( here, p ) ? 1 : 0 );
+                }
             }
             if( t.item > 0 && t.item <= c->items.size() ) {
                 // "type" or, for a corpse, "type|monster" (the host's corpse
@@ -759,6 +773,46 @@ void note_result( const input_result_msg &r )
 // Defined below: receive and handle what the host sent.
 bool pump_network();
 
+// Set when pump_network() ended the session (connection lost or refused)
+// somewhere run_frame() did not call it itself, e.g. inside the key wait;
+// run_frame() then ends the game like for its own pump.
+bool &session_ended()
+{
+    static bool ended = false;
+    return ended;
+}
+
+// Redraws the map view after the host's state or map changed.
+void redraw_now()
+{
+    client_state &s = cs();
+    s.redraw = false;
+    map &here = get_map();
+    here.build_map_cache( get_avatar().posz() );
+    g->mon_info_update();
+    g->invalidate_main_ui_adaptor();
+    ui_manager::redraw();
+    coop_trace::mark( "c_drawn", to_turns<int64_t>( calendar::turn - calendar::turn_zero ),
+                      get_avatar().pos_abs().x() * 100000LL + get_avatar().pos_abs().y() );
+}
+
+// P1-7: while the client waits for a key, the wait is split into short
+// slices and the host's messages are handled between them (the wait still
+// blocks on input; nothing spins). A result or state is applied and drawn
+// within one slice instead of after the whole key wait.
+constexpr int key_wait_slice_ms = 8;
+
+void key_wait_poll()
+{
+    client_state &s = cs();
+    if( !s.running || !pump_network() ) {
+        return;     // the session ended: run_frame() finishes it
+    }
+    if( s.redraw ) {
+        redraw_now();
+    }
+}
+
 // Ranged weapons: aiming pauses the game for everyone. Ask the host first;
 // once it paused the world, pick the target with the normal look-around
 // cursor, then fire (or cancel, which also ends the pause).
@@ -809,8 +863,12 @@ bool handle_key()
 {
     input_context ctxt = get_default_mode_input_context();
     ctxt.set_timeout( 30 );
+    // Only this wait polls the network: the screens a key opens (look
+    // around, menus, queries) run without it.
+    set_input_background_hook( key_wait_poll, key_wait_slice_ms );
     const std::string action = ctxt.handle_input();
-    if( action == "TIMEOUT" || action.empty() ) {
+    set_input_background_hook( nullptr );
+    if( action == "TIMEOUT" || action.empty() || !cs().running ) {
         return false;
     }
     const action_id act = look_up_action( action );
@@ -1007,6 +1065,12 @@ bool run_frame( bool &quit )
 {
     client_state &s = cs();
     quit = false;
+    if( session_ended() ) {
+        // The connection ended while the client waited for a key.
+        session_ended() = false;
+        quit = true;
+        return true;
+    }
     if( !s.tried ) {
         s.tried = true;
         const char *env = std::getenv( "CATA_COOP_CONNECT" );
@@ -1040,22 +1104,22 @@ bool run_frame( bool &quit )
         return false;
     }
     if( !pump_network() ) {
+        session_ended() = false;
         quit = true;
         return true;
     }
     if( s.redraw ) {
-        s.redraw = false;
-        map &here = get_map();
-        here.build_map_cache( get_avatar().posz() );
-        g->mon_info_update();
-        g->invalidate_main_ui_adaptor();
-        ui_manager::redraw();
-        coop_trace::mark( "c_drawn", to_turns<int64_t>( calendar::turn - calendar::turn_zero ),
-                          get_avatar().pos_abs().x() * 100000LL + get_avatar().pos_abs().y() );
+        redraw_now();
     }
     if( s.slot != 0 && handle_key() ) {
         quit = true;
         stop();
+        return true;
+    }
+    if( session_ended() ) {
+        // The connection ended during the key wait or an action's screen.
+        session_ended() = false;
+        quit = true;
         return true;
     }
     if( s.slot == 0 ) {
@@ -1108,6 +1172,7 @@ bool pump_network()
         }
         if( quit ) {
             stop();
+            session_ended() = true;
             return false;
         }
     }

@@ -164,6 +164,8 @@ struct slot_entry {
     std::optional<tripoint_abs_omt> omt_sent;   // centre of the last overmap patch
     std::vector<log_msg> logs;                  // messages to send
     uint64_t ticks_since_sent = 0;
+    // P1-7 measurement (trace only): last field id sent per tile.
+    std::map<std::tuple<int64_t, int64_t, int>, int> trace_fields;
     bool dirty = true;          // must get a fresh state
 };
 
@@ -694,6 +696,20 @@ void host_session::impl::handle_input( peer_id peer, const input_msg &m )
         answer( *e, m.seq, input_status::invalid, result_reason::dead );
         return;
     }
+    if( m.action == input_action::move ) {
+        // P1-7: one pending movement per player. A movement input that has
+        // not run yet is replaced by the newer one (answered "superseded"),
+        // so movement never piles up behind the action cost and never runs
+        // as a burst after a stall. Other actions keep their place and order.
+        for( auto it = e->queue.begin(); it != e->queue.end(); ) {
+            if( it->m.action == input_action::move ) {
+                answer( *e, it->m.seq, input_status::superseded, result_reason::newer_move );
+                it = e->queue.erase( it );
+            } else {
+                ++it;
+            }
+        }
+    }
     if( e->queue.size() >= std::max<size_t>( 1, cfg.max_queued_inputs ) ) {
         // Newest intent wins: the oldest waiting input is dropped.
         answer( *e, e->queue.front().m.seq, input_status::superseded, result_reason::buffer_full );
@@ -703,6 +719,11 @@ void host_session::impl::handle_input( peer_id peer, const input_msg &m )
     pi.m = m;
     pi.arrived = st.ticks;
     e->queue.push_back( pi );
+    if( coop_trace::enabled() ) {
+        const Character *who = coop_players::find_player( e->slot );
+        coop_trace::mark( "h_queue", e->slot, m.seq, static_cast<int64_t>( e->queue.size() ),
+                          who != nullptr ? who->get_moves() : 0 );
+    }
 }
 
 void host_session::impl::execute( slot_entry &e, npc &who, const input_msg &m )
@@ -1164,6 +1185,7 @@ state_msg host_session::impl::build_state( int slot,
 void host_session::impl::sync_map( slot_entry &e )
 {
     const steady::time_point start = steady::now();
+    coop_trace::mark( "h_sync", e.slot );
     const Character *who = coop_players::find_player( e.slot );
     if( who == nullptr || who->is_dead_state() ) {
         return;
@@ -1226,6 +1248,18 @@ void host_session::impl::sync_map( slot_entry &e )
                         }
                     }
                 }
+                if( coop_trace::enabled() && c.known ) {
+                    // P1-7 measurement: every field the host has in this
+                    // chunk at sync time (sent or not).
+                    for( int i = 0; i < chunk_size * chunk_size; ++i ) {
+                        if( c.tiles[i].field != 0 ) {
+                            coop_trace::mark( "h_has", e.slot,
+                                              ( static_cast<int64_t>( c.x ) * chunk_size + i % chunk_size ) * 100000 +
+                                              static_cast<int64_t>( c.y ) * chunk_size + i / chunk_size, c.z,
+                                              c.tiles[i].field );
+                        }
+                    }
+                }
                 const bytes frame = encode( c );
                 uint64_t h = 1469598103934665603ULL;
                 for( const uint8_t b : frame ) {
@@ -1238,6 +1272,23 @@ void host_session::impl::sync_map( slot_entry &e )
                     continue;
                 }
                 e.sent_chunks[key] = h;
+                if( coop_trace::enabled() && c.known ) {
+                    // P1-7 measurement: every field change this chunk carries
+                    // for this client (tile, field id, intensity; 0 = gone).
+                    for( int i = 0; i < chunk_size * chunk_size; ++i ) {
+                        const int64_t ax = static_cast<int64_t>( c.x ) * chunk_size + i % chunk_size;
+                        const int64_t ay = static_cast<int64_t>( c.y ) * chunk_size + i / chunk_size;
+                        const std::tuple<int64_t, int64_t, int> tile( ax, ay, c.z );
+                        const int fid = c.tiles[i].field;
+                        auto last = e.trace_fields.find( tile );
+                        const int before = last == e.trace_fields.end() ? 0 : last->second;
+                        if( fid != before ) {
+                            coop_trace::mark( "h_field", e.slot, ax * 100000 + ay, c.z, fid,
+                                              c.tiles[i].field_intensity );
+                            e.trace_fields[tile] = fid;
+                        }
+                    }
+                }
                 t.send( e.peer, frame );
                 st.chunks_sent++;
                 st.chunk_bytes += frame.size();

@@ -249,10 +249,11 @@ TEST_CASE( "coop_p14_two_players_input_is_host_authoritative", "[coop_p14]" )
     CHECK( p2 != &get_avatar() );
 
     const tripoint_abs_ms start = p2->pos_abs();
+    // P1-7: one movement waits per player (a newer one replaces it), so each
+    // step is sent once the previous one ran, as a client does.
     for( int i = 0; i < 3; ++i ) {
         c2.send_move( 1, 0 );
-    }
-    for( int i = 0; i < 5; ++i ) {
+        fx.turn( { &c2 } );
         fx.turn( { &c2 } );
     }
     // The host executed the three steps and told the client where it is.
@@ -312,11 +313,14 @@ TEST_CASE( "coop_p14_four_players_each_get_their_own_state", "[coop_p14]" )
     std::vector<tripoint_abs_ms> starts;
     for( size_t i = 0; i < 3; ++i ) {
         starts.push_back( coop_players::find_player( clients[i]->slot )->pos_abs() );
-        for( int k = 0; k < 2; ++k ) {
+    }
+    // P1-7: one movement waits per player, so each step is sent once the
+    // previous one ran, as a client does.
+    for( int k = 0; k < 2; ++k ) {
+        for( size_t i = 0; i < 3; ++i ) {
             clients[i]->send_move( dirs[i][0], dirs[i][1] );
         }
-    }
-    for( int i = 0; i < 4; ++i ) {
+        fx.turn( clients );
         fx.turn( clients );
     }
     CHECK( host.get_stats().inputs_applied == 6 );

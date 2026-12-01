@@ -24,6 +24,8 @@
 #include "character_attire.h"
 #include "character_id.h"
 #include "color.h"
+#include "coop_mode.h"
+#include "coop_trace.h"
 #include "creature_tracker.h"
 #include "cursesdef.h"
 #include "damage.h"
@@ -379,6 +381,12 @@ void Creature::bleed( map &here ) const
 
 void Creature::leave_bloody_footprint( const tripoint_abs_ms &old_pos ) const
 {
+    // Co-op: a client's creatures are copies of the host's. The host makes
+    // the footprints (and they reach the client with its map); a copy moved
+    // on the client must not make its own.
+    if( coop_mode::client_process() ) {
+        return;
+    }
     if( has_effect( effect_bloody_feet ) == false ) {
         return;
     }
@@ -423,11 +431,18 @@ void Creature::leave_bloody_footprint( const tripoint_abs_ms &old_pos ) const
 
     // Place footprint
     here.add_field( here.get_bub( old_pos ), footprint, 1 );
+    // Co-op P1-7 measurement (trace only): who made which footprint, where.
+    coop_trace::mark( "foot", is_monster() ? 1 : 0, old_pos.x() * 100000LL + old_pos.y(),
+                      old_pos.z(), footprint.id().to_i() );
     //get_effect( effect_bloody_feet ).set_duration(get_effect( effect_bloody_feet ).get_duration() - 1_turns);
 }
 
 void Creature::check_bloody_feet( const tripoint_abs_ms &old_pos )
 {
+    // Co-op: bloody feet are host state (see leave_bloody_footprint).
+    if( coop_mode::client_process() ) {
+        return;
+    }
     if( has_effect( effect_bloody_feet ) ) {
         return;
     }

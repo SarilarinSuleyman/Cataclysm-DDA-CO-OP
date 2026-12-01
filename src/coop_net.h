@@ -230,8 +230,10 @@ enum class result_reason : uint8_t {
     out_of_range = 30,
     pause_busy = 31,        // the world is already paused by someone else
     not_aiming = 32,        // fire / aim_end without holding an aiming pause
+    // P1-7
+    newer_move = 33,        // superseded: a newer movement input replaced this one
 };
-constexpr uint8_t max_result_reason = 32;
+constexpr uint8_t max_result_reason = 33;
 
 // hello flags
 constexpr uint8_t hello_want_view = 1;     // send a local glyph view in state
